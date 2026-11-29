@@ -7,7 +7,7 @@ import React from 'react'
 // without duplicating the highlighter.)
 export function YamlViewer({
   text,
-  heightClass = 'h-[calc(100vh-360px)] min-h-[320px]',
+  heightClass = 'h-[calc(100vh/var(--kzv,1)-360px)] min-h-[320px]',
 }: {
   text: string
   heightClass?: string

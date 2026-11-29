@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { ChevronDown, Wrench } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { localRect, viewportWidth } from '@/utils/zoom'
 
 // ResourceActionsMenu — overflow dropdown for resource toolbar actions.
 //
@@ -78,10 +79,10 @@ export function ResourceActionsMenu({ items, label = 'Actions', disabled, disabl
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return
     const update = () => {
-      const rect = triggerRef.current!.getBoundingClientRect()
+      const rect = localRect(triggerRef.current!)
       setPos({
         top: rect.bottom + 4,
-        right: window.innerWidth - rect.right,
+        right: viewportWidth() - rect.right,
       })
     }
     update()
