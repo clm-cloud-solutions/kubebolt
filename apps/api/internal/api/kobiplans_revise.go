@@ -108,29 +108,36 @@ func (s planSource) reviseStepOn(ctx context.Context, clusterID string, req copi
 	now := time.Now().UTC()
 	type hit struct{ planID, stepID, title string }
 	var hits []hit
+	// The plan by its id, never its title: two plans can share one (found
+	// 2026-11-29, a draft and an exported plan both «… - Kyverno»).
+	want := strings.TrimSpace(req.Plan)
+	if want == "" {
+		return copilot.ReviseStepOutcome{}, errors.New("name the plan by its id: the plan page's current_view, its row in list_resources type plans, or the plan you created or read")
+	}
+	planSeen := false
 	for _, p := range live {
 		if st, _ := effectiveStatus(p, now); !st.Live() {
 			continue
 		}
-		if req.Plan != "" && !strings.EqualFold(strings.TrimSpace(p.Title), req.Plan) {
+		if p.ID != want {
 			continue
 		}
+		planSeen = true
 		for _, st := range p.Steps {
 			if st.Status == kobiplan.StepPending && workloadIs(st.Target, req.Workload) {
 				hits = append(hits, hit{p.ID, st.ID, p.Title})
 			}
 		}
 	}
-	switch len(hits) {
-	case 0:
-		return copilot.ReviseStepOutcome{}, fmt.Errorf("no live plan of this cluster has a pending step for %s", req.Workload)
-	case 1:
-	default:
-		titles := make([]string, 0, len(hits))
-		for _, h := range hits {
-			titles = append(titles, "«"+h.title+"»")
-		}
-		return copilot.ReviseStepOutcome{}, fmt.Errorf("several live plans have a pending step for %s (%s): ask the person which", req.Workload, strings.Join(titles, ", "))
+	switch {
+	case len(hits) == 0 && !planSeen:
+		// Said apart: «no pending step» sent Kobi to doubt a step it had
+		// just read, when what failed was the plan it named.
+		return copilot.ReviseStepOutcome{}, fmt.Errorf("no live plan of this cluster has the id %q (a finished plan cannot be revised)", want)
+	case len(hits) == 0:
+		return copilot.ReviseStepOutcome{}, fmt.Errorf("the plan has no pending step for %s", req.Workload)
+	case len(hits) > 1:
+		return copilot.ReviseStepOutcome{}, fmt.Errorf("the plan has several pending steps for %s: name the container", req.Workload)
 	}
 	h := hits[0]
 	lock := planExportLock(h.planID)

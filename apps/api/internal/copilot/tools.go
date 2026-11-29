@@ -45,6 +45,12 @@ func ChatToolDefinitions(actionsEnabled, destructiveEnabled bool) []ToolDefiniti
 		if d := chatDescription(defs[i].Name); d != "" {
 			defs[i].Description = d
 		}
+		switch defs[i].Name {
+		case "get_resource_detail":
+			defs[i].Description += planReadDescription
+		case "list_resources":
+			defs[i].Description += planListDescription
+		}
 		defs[i] = withChatProperties(defs[i])
 	}
 	// The plan tools go last and only here (plans_tool.go).

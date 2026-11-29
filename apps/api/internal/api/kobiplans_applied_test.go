@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kubebolt/kubebolt/apps/api/internal/auth"
+	"github.com/kubebolt/kubebolt/apps/api/internal/copilot"
 	"github.com/kubebolt/kubebolt/apps/api/internal/kobiplan"
 )
 
@@ -122,5 +124,35 @@ func TestRecordAppliedStep_WithThePersonsValue(t *testing.T) {
 	// Already applied: a second change finds nothing pending.
 	if again := recordFor(t, change(t, `{"containers":[{"container":"controller","requests":{"cpu":"40m"}}]}`)); len(again) != 0 {
 		t.Fatalf("linked an applied step again: %+v", again)
+	}
+}
+
+// A plan is read by its id, only on the active cluster, never by its title:
+// two plans can share one.
+func TestPlanSourceReadPlan_ByID(t *testing.T) {
+	now := time.Now().UTC()
+	draft := routePlan("pln_draft", "c-dev", now, kobiplan.RiskLow)
+	draft.Title = "Plan de ahorro"
+	twin := routePlan("pln_twin", "c-dev", now.Add(-time.Hour), kobiplan.RiskLow)
+	twin.Title = "Plan de ahorro"
+	lab := routePlan("pln_lab", "c-lab", now, kobiplan.RiskLow)
+	withPlanStore(t, draft, twin, lab)
+	src := planSource{h: &handlers{}, store: kobiPlanStore(), tenant: "org-1"}
+
+	for _, id := range []string{"pln_draft", " pln_twin "} {
+		if p, err := src.readPlanOn("c-dev", id); err != nil || p.ID != strings.TrimSpace(id) {
+			t.Fatalf("%q = %v, %v", id, p, err)
+		}
+	}
+	if _, err := src.readPlanOn("c-dev", "pln_lab"); !errors.Is(err, copilot.ErrPlanOtherCluster) {
+		t.Fatalf("another cluster's plan: %v", err)
+	}
+	if _, err := src.readPlanOn("", "pln_draft"); !errors.Is(err, copilot.ErrPlanOtherCluster) {
+		t.Fatalf("no active cluster: %v", err)
+	}
+	for _, ref := range []string{"Plan de ahorro", "pln_nope", ""} {
+		if _, err := src.readPlanOn("c-dev", ref); !errors.Is(err, copilot.ErrPlanNotFound) {
+			t.Fatalf("%q: %v, want not found (a title is not an id)", ref, err)
+		}
 	}
 }

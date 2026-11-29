@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -238,22 +239,37 @@ func dropEmpty(r *kobiplan.Resources) *kobiplan.Resources {
 	return r
 }
 
-// MatchStep is create_plan's source answering, for a proposed resources
-// change, which plan step it would apply (the card's line and the plan's
-// risk). The same match the set-resources handler makes when it runs.
-// ReadPlan: one of the active cluster's plans, by id (the plan the person is
-// looking at).
+// ReadPlan: one of the active cluster's plans, by its id: the plan page's
+// (current_view), a row of the plans list, or the plan Kobi created, read or
+// revised. Never by title: two plans can share one.
 func (s planSource) ReadPlan(ctx context.Context, id string) (*kobiplan.Plan, error) {
-	p, err := s.store.Get(s.tenant, id)
+	return s.readPlanOn(s.h.activeClusterUID(ctx), id)
+}
+
+// ListPlans: the active cluster's plans, the last updated first (list_resources
+// type plans: «which plans do I have?»).
+func (s planSource) ListPlans(ctx context.Context) ([]kobiplan.Plan, error) {
+	clusterID := s.h.activeClusterUID(ctx)
+	if clusterID == "" {
+		return nil, errors.New("the active cluster's id is not known yet")
+	}
+	return s.store.List(s.tenant, copilot.PlanFilter{ClusterID: clusterID})
+}
+
+func (s planSource) readPlanOn(clusterID, id string) (*kobiplan.Plan, error) {
+	p, err := s.store.Get(s.tenant, strings.TrimSpace(id))
 	if err != nil {
 		return nil, err
 	}
-	if clusterID := s.h.activeClusterUID(ctx); clusterID == "" || p.ClusterID != clusterID {
+	if clusterID == "" || p.ClusterID != clusterID {
 		return nil, copilot.ErrPlanOtherCluster
 	}
 	return p, nil
 }
 
+// MatchStep is create_plan's source answering, for a proposed resources
+// change, which plan step it would apply (the card's line and the plan's
+// risk). The same match the set-resources handler makes when it runs.
 func (s planSource) MatchStep(ctx context.Context, typ, namespace, name string, containers []map[string]interface{}) *copilot.PlanStepMatch {
 	raw, err := json.Marshal(map[string]any{"containers": containers})
 	if err != nil {

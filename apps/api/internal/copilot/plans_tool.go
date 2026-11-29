@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -66,10 +67,12 @@ type PlanSource interface {
 	// resources change touches (plans-15), or nil. containers is the
 	// proposal's own list.
 	MatchStep(ctx context.Context, typ, namespace, name string, containers []map[string]interface{}) *PlanStepMatch
-	// ReadPlan returns one of the active cluster's plans by id: the plan the
-	// person is looking at (its page is the session's current view).
-	// ErrPlanNotFound, or ErrPlanOtherCluster for another cluster's plan.
+	// ReadPlan returns one of the active cluster's plans by its id (its page's,
+	// in current_view, or a row of ListPlans). ErrPlanNotFound, or
+	// ErrPlanOtherCluster for another cluster's plan.
 	ReadPlan(ctx context.Context, id string) (*kobiplan.Plan, error)
+	// ListPlans returns the active cluster's plans, the last updated first.
+	ListPlans(ctx context.Context) ([]kobiplan.Plan, error)
 }
 
 // ErrPlanOtherCluster: the plan is for another cluster than the one the
@@ -79,7 +82,60 @@ var ErrPlanOtherCluster = errors.New("the plan is for another cluster")
 // Reading a plan: Kobi has no tool of its own for it (the chat tool budget),
 // but the plan's page is the session's current view (/plans/<id>) and Kobi
 // reads it as a resource. get_resource_detail answers type plans here, in
-// the chat only, with the same summary create_plan gives (no ids).
+// the chat only, with the same summary create_plan gives, by the plan's id.
+// A model that is not told never finds it: the chat's description of the
+// tool says so (planReadDescription), and a plan's page says how in its
+// current_view line (viewLine).
+//
+// Plans are found by id, never by title (two plans can share one): Kobi sees
+// each plan's id for its tool calls, and names the plan by its title to the
+// person. An id that slips into an action card is taken out there
+// (scrubPlanIDs).
+const planReadDescription = " Also a Kobi Plan: type plans, name its id."
+
+// planListDescription is list_resources' counterpart: «which plans do I
+// have?» found no tool at all (2026-11-29).
+const planListDescription = " Also plans: this cluster's Kobi Plans."
+
+// maxPlansListed caps list_resources type plans.
+const maxPlansListed = 20
+
+const planNoteList = "This cluster's Kobi Plans, the last updated first. Each id is for your tool calls only (get_resource_detail type plans, revise_plan): to the person, name a plan by its title, never its id. A draft or exported plan is live; verified and expired ones are done. create_plan drafts a new one."
+
+// listPlans answers list_resources type plans: a row per plan with its id,
+// without its steps (get_resource_detail reads one in full by that id).
+func (e *Executor) listPlans(ctx context.Context) (string, bool) {
+	plans, err := e.plans.ListPlans(ctx)
+	if err != nil {
+		return jsonString(map[string]string{"error": "the plans could not be listed: " + err.Error()}), true
+	}
+	rows := make([]map[string]interface{}, 0, len(plans))
+	for i, p := range plans {
+		if i == maxPlansListed {
+			break
+		}
+		steps := map[string]int{}
+		for _, s := range p.Steps {
+			steps[string(s.Status)]++
+		}
+		sum := summarizePlan(p)
+		rows = append(rows, map[string]interface{}{
+			"id":        p.ID,
+			"title":     p.Title,
+			"kind":      p.Kind,
+			"status":    p.Status,
+			"createdAt": p.CreatedAt,
+			"estimated": sum["estimated"],
+			"steps":     steps,
+		})
+	}
+	out := map[string]interface{}{"plans": rows, "total": len(plans), "note": planNoteList}
+	if len(plans) == 0 {
+		out["note"] = "No Kobi Plan on this cluster yet; create_plan drafts one."
+	}
+	return jsonString(out), false
+}
+
 const planNoteRead = "The plan as it is stored now, read by its page. Present it as the kobi-plans procedure says (and kobi-plans-consolidation for a consolidation plan: load_skill if this conversation has not). Steps marked as being emptied or gone show a removal under way."
 
 func (e *Executor) readPlan(ctx context.Context, id string) (string, bool) {
@@ -88,7 +144,7 @@ func (e *Executor) readPlan(ctx context.Context, id string) (string, bool) {
 	case errors.Is(err, ErrPlanOtherCluster):
 		return jsonString(map[string]string{"error": "this plan is for another cluster than the one this conversation is on: say so, and offer to switch to that cluster to discuss it"}), true
 	case errors.Is(err, ErrPlanNotFound):
-		return jsonString(map[string]string{"error": "no such plan in this organization (it may have been pruned)"}), true
+		return jsonString(map[string]string{"error": "no plan with that id (it may have been pruned): list_resources type plans gives each plan's id"}), true
 	case err != nil:
 		return jsonString(map[string]string{"error": "the plan could not be read: " + err.Error()}), true
 	}
@@ -98,8 +154,8 @@ func (e *Executor) readPlan(ctx context.Context, id string) (string, bool) {
 }
 
 // ReviseStepRequest is a person's values for one step, as Kobi transcribed
-// them. Workload is namespace/kind/name or namespace/name; Plan is a title,
-// needed only when several live plans have a pending step for it.
+// them. Plan is the plan's id; Workload, namespace/kind/name or
+// namespace/name, finds the step in it.
 type ReviseStepRequest struct {
 	Workload  string
 	Plan      string
@@ -168,12 +224,12 @@ func planToolDefinitions() []ToolDefinition {
 			"type": "object",
 			"properties": map[string]interface{}{
 				"workload":  strProp("namespace/kind/name"),
-				"plan":      strProp("Plan title, if several have it"),
+				"plan":      strProp("The plan's id"),
 				"container": strProp("Container, if several"),
 				"requests":  resourcesProp(),
 				"limits":    resourcesProp(),
 			},
-			"required": []string{"workload"},
+			"required": []string{"plan", "workload"},
 		},
 	}}
 }
@@ -247,8 +303,8 @@ func (e *Executor) runRevisePlan(ctx context.Context, args map[string]interface{
 		Requests:  quantitiesArg(args, "requests"),
 		Limits:    quantitiesArg(args, "limits"),
 	}
-	if req.Workload == "" || (len(req.Requests) == 0 && len(req.Limits) == 0) {
-		return `{"error":"say the workload and at least one value the person gave"}`, true, nil
+	if req.Plan == "" || req.Workload == "" || (len(req.Requests) == 0 && len(req.Limits) == 0) {
+		return `{"error":"say the plan's id, the workload and at least one value the person gave"}`, true, nil
 	}
 	out, err := e.plans.ReviseStep(ctx, req)
 	if err != nil {
@@ -333,8 +389,9 @@ func summarizePlan(p kobiplan.Plan) map[string]interface{} {
 			steps = append(steps, poolStepRow(s))
 			continue
 		}
-		// No ids, of the plan or of a step: what Kobi does not see it cannot
-		// show the person (it put «pln_09b4…, paso s2» in an action card).
+		// No step ids: what Kobi does not see it cannot show the person (it
+		// put «pln_09b4…, paso s2» in an action card). The plan's id is in
+		// the summary, for revise_plan; scrubPlanIDs keeps it off the cards.
 		row := map[string]interface{}{
 			"workload": s.Target.Namespace + "/" + strings.TrimSuffix(s.Target.Type, "s") + "/" + s.Target.Name,
 			"change":   describeSetResources(s),
@@ -396,6 +453,7 @@ func summarizePlan(p kobiplan.Plan) map[string]interface{} {
 	}
 
 	m := map[string]interface{}{
+		"id":        p.ID, // for Kobi's tool calls; named by its title to the person
 		"kind":      p.Kind,
 		"status":    p.Status,
 		"title":     p.Title,
@@ -656,4 +714,17 @@ func poolStepRow(s kobiplan.Step) map[string]interface{} {
 		}
 	}
 	return row
+}
+
+// planIDPattern matches a plan's id as the store mints it.
+var planIDPattern = regexp.MustCompile(`pln_[0-9a-f]{8,}`)
+
+// scrubPlanIDs takes plan ids out of an action proposal: Kobi sees them for
+// its tool calls, and a card is read by the person (it once showed
+// «pln_09b4…, paso s2»). The JSON stays valid: an id is plain [a-z0-9_].
+func scrubPlanIDs(res ToolResult) ToolResult {
+	if res.Content != "" && planIDPattern.MatchString(res.Content) {
+		res.Content = planIDPattern.ReplaceAllString(res.Content, "the plan")
+	}
+	return res
 }
