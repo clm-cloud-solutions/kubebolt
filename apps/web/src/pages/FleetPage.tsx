@@ -14,6 +14,7 @@ import { FleetKpis } from '@/components/fleet/FleetKpis'
 import { KPI_COLOR, Sparkline } from '@/components/shared/kpi/MiniCharts'
 import { AddClusterButton } from '@/components/admin/AddClusterButton'
 import { CloudProviderIcon, providerLabel } from '@/components/shared/CloudProviderIcon'
+import { ViewToggle, useStoredView } from '@/components/shared/ViewToggle'
 import { TD, TD_NUM, TR, Th } from '@/components/shared/table/Th'
 import {
   clusterVerdict,
@@ -48,18 +49,9 @@ import type { ClusterInfo } from '@/types/kubernetes'
 //     and Fleet deliberately renders without connecting. Showing environment +
 //     mode instead, which we do know for every cluster.
 
-type FleetView = 'grid' | 'table'
 // Narrowest a cluster card can be before its four figures crowd each other.
 const CARD_MIN_WIDTH = 360
 const VIEW_KEY = 'kb-fleet-view'
-
-function readView(): FleetView {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'grid'
-  } catch {
-    return 'grid'
-  }
-}
 
 function timeAgo(iso?: string | null): string {
   if (!iso) return '—'
@@ -352,7 +344,7 @@ export function FleetPage() {
   const { hasRole } = useAuth()
   // Mismo criterio que ClustersPage: dar de alta es de admin de org.
   const canManage = hasRole('admin')
-  const [view, setView] = useState<FleetView>(readView)
+  const [view, chooseView] = useStoredView(VIEW_KEY)
 
   const {
     data: allClusters = [],
@@ -437,14 +429,6 @@ export function FleetPage() {
     return parseClusterDisplayName(a).localeCompare(parseClusterDisplayName(b))
   })
 
-  function chooseView(next: FleetView) {
-    setView(next)
-    try {
-      localStorage.setItem(VIEW_KEY, next)
-    } catch {
-      // Private mode / quota — the choice just won't survive a reload.
-    }
-  }
 
   // Opening a cluster is a DESCENT from the account/fleet altitude into one
   // cluster, so it must feel like every other switch in the app. Carries the
@@ -493,28 +477,7 @@ export function FleetPage() {
             {clusters.length} total
           </span>
           <div className="ml-auto flex items-center gap-3">
-            <div
-              className="flex items-center gap-0.5 rounded-md border border-kb-border bg-kb-card p-0.5"
-              role="tablist"
-              aria-label="Fleet view"
-            >
-              {(['grid', 'table'] as FleetView[]).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => chooseView(v)}
-                  className={`px-2.5 py-1 text-[10px] font-mono uppercase tracking-[0.06em] rounded transition-colors ${
-                    view === v
-                      ? 'bg-kb-accent-light text-kb-accent font-semibold'
-                      : 'text-kb-text-secondary hover:bg-kb-elevated hover:text-kb-text-primary'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <ViewToggle value={view} onChange={chooseView} label="Fleet view" />
             <DataFreshnessIndicator dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
             {/* El alta REAL, no un enlace a la pantalla que la tiene.
                 Mandaba a `/clusters`, que tras el split es de ámbito de

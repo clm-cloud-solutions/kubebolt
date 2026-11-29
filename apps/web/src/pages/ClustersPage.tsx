@@ -10,6 +10,10 @@ import { Modal } from '@/components/shared/Modal'
 import { AddClusterButton } from '@/components/admin/AddClusterButton'
 import { AgentUpdateBadge, AgentUpdateModal } from '@/components/fleet/AgentUpdate'
 import { parseClusterDisplayName } from '@/utils/cluster'
+import { Th, TD, TD_NUM, TR_STATIC } from '@/components/shared/table/Th'
+import { ViewToggle, useStoredView } from '@/components/shared/ViewToggle'
+import { CloudProviderIcon, providerLabel } from '@/components/shared/CloudProviderIcon'
+import { useFleetRollup, type FleetClusterRollup } from '@/hooks/useFleetRollup'
 import type { ClusterInfo, ClusterOverview, ClusterHealth } from '@/types/kubernetes'
 
 function HealthDot({ status }: { status: 'connected' | 'disconnected' | 'error' | string }) {
@@ -309,6 +313,155 @@ function ClusterCard({
   )
 }
 
+// ClustersTable is the same clusters, one row each. The card shows counts only
+// for the active cluster (the overview is the active one's); the table reads
+// nodes and pods for every cluster from the fleet roll-up, the same numbers
+// Fleet shows. A row never switches on click: this is where clusters are
+// managed, and switching stays the explicit Switch button, as on the card.
+function ClustersTable({
+  clusters,
+  overview,
+  rollup,
+  onSwitch,
+  onRename,
+  onDelete,
+  onShowAgentUpdate,
+  isSwitching,
+  canManage,
+}: {
+  clusters: ClusterInfo[]
+  overview?: ClusterOverview
+  rollup: Record<string, FleetClusterRollup>
+  onSwitch: (context: string) => void
+  onRename: (cluster: ClusterInfo) => void
+  onDelete: (cluster: ClusterInfo) => void
+  onShowAgentUpdate: (cluster: ClusterInfo) => void
+  isSwitching: boolean
+  canManage: boolean
+}) {
+  const count = (n: number | null | undefined) => (n == null ? '—' : n.toLocaleString())
+  return (
+    <div className="kb-panel overflow-x-auto">
+      <table className="w-full text-left">
+        <thead>
+          <tr className="border-b border-kb-border">
+            <Th>Cluster</Th>
+            <Th className="hidden lg:table-cell">Platform</Th>
+            <Th right>Nodes</Th>
+            <Th right>Pods</Th>
+            <Th>Status</Th>
+            <Th>
+              <span className="sr-only">Actions</span>
+            </Th>
+          </tr>
+        </thead>
+        <tbody>
+          {clusters.map((cluster) => {
+            const isActive = cluster.active
+            const isConnected = cluster.status === 'connected'
+            const hasError = cluster.status === 'error'
+            const isUploaded = cluster.source === 'uploaded'
+            const isAgentProxy = cluster.source === 'agent-proxy'
+            const r = cluster.clusterId ? rollup[cluster.clusterId] : undefined
+            // The active cluster's overview counts ready/total; elsewhere the
+            // roll-up's figure, or a dash when VictoriaMetrics has none.
+            const ov = isActive && isConnected ? overview : undefined
+            const nodes = ov?.nodes ? `${ov.nodes.ready}/${ov.nodes.total}` : count(r?.nodes)
+            const pods = ov?.pods ? `${ov.pods.ready}/${ov.pods.total}` : count(r?.pods)
+            const platform = [providerLabel(cluster.cloudProvider), cluster.region, cluster.kubernetesVersion].filter(Boolean).join(' · ')
+            return (
+              <tr key={cluster.context} className={`${TR_STATIC} ${isAgentProxy && !cluster.agentConnected ? 'opacity-[0.55]' : ''}`}>
+                <td className="px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                    <HealthDot status={cluster.status} />
+                    <span className="text-xs font-semibold text-kb-text-primary truncate">{parseClusterDisplayName(cluster)}</span>
+                    <SourceBadge source={cluster.source} />
+                    {isAgentProxy && <ConnectionModeBadge mode={cluster.mode} />}
+                    <AgentUpdateBadge update={cluster.agentUpdate} onOpen={() => onShowAgentUpdate(cluster)} />
+                  </div>
+                  <div className="pl-3.5 text-[10px] font-mono text-kb-text-tertiary truncate max-w-[28rem]" title={cluster.context}>
+                    {cluster.context}
+                  </div>
+                </td>
+                <td className={`${TD} text-kb-text-secondary hidden lg:table-cell`}>
+                  <div className="flex items-center gap-1.5">
+                    {cluster.cloudProvider && <CloudProviderIcon provider={cluster.cloudProvider} className="w-3 h-3 shrink-0" />}
+                    <span className="truncate">{platform || '—'}</span>
+                  </div>
+                </td>
+                <td className={`${TD_NUM} text-kb-text-secondary`}>{nodes}</td>
+                <td className={`${TD_NUM} text-kb-text-secondary`}>{pods}</td>
+                <td className={TD}>
+                  {hasError ? (
+                    <span className="text-status-error" title={cluster.error}>error</span>
+                  ) : isAgentProxy ? (
+                    <LivenessBadge connected={cluster.agentConnected} lastSeen={cluster.lastSeen} />
+                  ) : (
+                    <span className={isConnected ? 'text-status-ok' : 'text-kb-text-tertiary'}>{isConnected ? 'connected' : 'disconnected'}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center justify-end gap-1">
+                    {isActive && isConnected ? (
+                      <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-kb-accent-light text-kb-accent text-[10px] font-mono">
+                        <Check className="w-3 h-3" />
+                        Active
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => onSwitch(cluster.context)}
+                        disabled={isSwitching}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-kb-border text-[10px] font-mono text-kb-text-secondary hover:bg-kb-elevated hover:text-kb-text-primary transition-colors disabled:opacity-50"
+                      >
+                        <ArrowRightLeft className="w-3 h-3" />
+                        Switch
+                      </button>
+                    )}
+                    {canManage && (
+                      <>
+                        <IconAction label="Rename cluster (display name only)" onClick={() => onRename(cluster)}>
+                          <Pencil className="w-3.5 h-3.5" />
+                        </IconAction>
+                        {(isUploaded || (isAgentProxy && cluster.clusterId)) && (
+                          <IconAction
+                            label={isUploaded ? 'Remove uploaded cluster' : 'Remove this cluster'}
+                            onClick={() => onDelete(cluster)}
+                            danger
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </IconAction>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function IconAction({ label, onClick, danger = false, children }: { label: string; onClick: () => void; danger?: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`p-1.5 rounded-md transition-colors ${
+        danger
+          ? 'text-status-error hover:bg-status-error-dim'
+          : 'text-kb-text-tertiary hover:bg-kb-elevated hover:text-kb-text-primary'
+      }`}
+    >
+      {children}
+    </button>
+  )
+}
+
 // --- Rename Cluster Modal ---
 
 function RenameClusterModal({ cluster, onClose }: { cluster: ClusterInfo; onClose: () => void }) {
@@ -528,6 +681,7 @@ export function ClustersPage() {
     queryKey: ['cluster-health'],
     queryFn: api.getHealth,
   })
+  const [view, chooseView] = useStoredView('kb-clusters-view')
 
   const switchMutation = useMutation({
     mutationKey: ['switch-cluster'],
@@ -579,6 +733,13 @@ export function ClustersPage() {
     return a.context.localeCompare(b.context)
   })
 
+  // Nodes and pods for every cluster, as Fleet reads them; only the table
+  // shows them, so only the table asks.
+  const rollup = useFleetRollup(
+    view === 'table' && sorted.length > 0,
+    sorted.map((c) => c.clusterId).filter((id): id is string => !!id),
+  )
+
   const connectedCount = clusters?.filter(c => c.status === 'connected').length || 0
   const uploadedCount = clusters?.filter(c => c.source === 'uploaded').length || 0
 
@@ -595,28 +756,47 @@ export function ClustersPage() {
             {uploadedCount > 0 && ` · ${uploadedCount} uploaded`}
           </p>
         </div>
-        <AddClusterButton canManage={canManage} label="Add cluster" />
+        <div className="flex items-center gap-3">
+          <ViewToggle value={view} onChange={chooseView} label="Clusters view" />
+          <AddClusterButton canManage={canManage} label="Add cluster" />
+        </div>
       </div>
 
       {/* Columns from the width the page actually has, not the viewport's: with
           the Kobi panel open a wide screen still left three cards too narrow
           for their badges and actions. */}
-      <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))]">
-        {sorted.map((cluster) => (
-          <ClusterCard
-            key={cluster.context}
-            cluster={cluster}
-            overview={cluster.active ? overview : undefined}
-            health={cluster.active ? health : undefined}
-            onSwitch={(ctx) => switchMutation.mutate(ctx)}
-            onRename={setRenaming}
-            onDelete={setDeleting}
-            onShowAgentUpdate={setAgentUpdateFor}
-            isSwitching={switchMutation.isPending}
-            canManage={canManage}
-          />
-        ))}
-      </div>
+      {view === 'table' && sorted.length > 0 && (
+        <ClustersTable
+          clusters={sorted}
+          overview={overview}
+          rollup={rollup.byCluster}
+          onSwitch={(ctx) => switchMutation.mutate(ctx)}
+          onRename={setRenaming}
+          onDelete={setDeleting}
+          onShowAgentUpdate={setAgentUpdateFor}
+          isSwitching={switchMutation.isPending}
+          canManage={canManage}
+        />
+      )}
+
+      {view === 'grid' && (
+        <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))]">
+          {sorted.map((cluster) => (
+            <ClusterCard
+              key={cluster.context}
+              cluster={cluster}
+              overview={cluster.active ? overview : undefined}
+              health={cluster.active ? health : undefined}
+              onSwitch={(ctx) => switchMutation.mutate(ctx)}
+              onRename={setRenaming}
+              onDelete={setDeleting}
+              onShowAgentUpdate={setAgentUpdateFor}
+              isSwitching={switchMutation.isPending}
+              canManage={canManage}
+            />
+          ))}
+        </div>
+      )}
 
       {renaming && <RenameClusterModal cluster={renaming} onClose={() => setRenaming(null)} />}
       {deleting && <DeleteClusterModal cluster={deleting} onClose={() => setDeleting(null)} />}
