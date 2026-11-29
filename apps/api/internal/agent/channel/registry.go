@@ -438,7 +438,14 @@ func (r *AgentRegistry) Unregister(a *Agent) {
 	// pointer-equality check failed (stale Unregister from a previous
 	// session — see comment above) we don't touch the store.
 	if removed && store != nil {
-		_ = store.MarkDisconnected(a.ClusterID, a.AgentID, time.Now().UTC())
+		now := time.Now().UTC()
+		// A shared store marks only this connection's record: another
+		// replica may already hold the agent's new one (ConnectionDisconnecter).
+		if cd, ok := store.(ConnectionDisconnecter); ok && !a.Connected.IsZero() {
+			_, _ = cd.MarkConnectionDisconnected(a.ClusterID, a.AgentID, a.Connected, now)
+		} else {
+			_ = store.MarkDisconnected(a.ClusterID, a.AgentID, now)
+		}
 	}
 }
 

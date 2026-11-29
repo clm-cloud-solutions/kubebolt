@@ -93,6 +93,11 @@ type retentionDeps struct {
 	// band: a plan is deleted with every version a fixed time after its last
 	// update, like the audit trail.
 	plans orgPruner
+	// notifications holds the personal notifications bell. Its own horizon
+	// (KUBEBOLT_NOTIFICATIONS_RETENTION_HORIZON, 30 days), not the plan band:
+	// a notice is a pointer to something, and the something keeps its own
+	// history.
+	notifications orgPruner
 	// Orphan sweep (in-vivo 2026-09-15): security data whose cluster is no
 	// longer REGISTERED in the org. The sweeper can never resolve it (no
 	// connector) and PruneOrg never touches actives, so without this a
@@ -130,6 +135,13 @@ func envHorizon(name string, def time.Duration) time.Duration {
 // update (P13). Default 90 days; a bad or non-positive value keeps the default.
 func kobiPlansRetentionHorizon() time.Duration {
 	return envHorizon("KUBEBOLT_KOBI_PLANS_RETENTION_HORIZON", 90*24*time.Hour)
+}
+
+// notificationsRetentionHorizon is how long a notice of the bell is kept
+// after its last update. Default 30 days; a bad or non-positive value keeps
+// the default.
+func notificationsRetentionHorizon() time.Duration {
+	return envHorizon("KUBEBOLT_NOTIFICATIONS_RETENTION_HORIZON", 30*24*time.Hour)
 }
 
 // auditRetentionHorizon is how long the mutation trail is kept.
@@ -245,13 +257,27 @@ func runRetentionPass(d retentionDeps, now time.Time) {
 		warn("retention: cannot list orgs", slog.String("error", err.Error()))
 		return
 	}
-	var totalInsights, totalFindings, totalEvents, totalAudit, totalConversations, totalFeedback, totalPlans, totalEpisodes, totalOrphans int
+	var totalInsights, totalFindings, totalEvents, totalAudit, totalConversations, totalFeedback, totalPlans, totalNotifications, totalEpisodes, totalOrphans int
 	auditCutoff := now.Add(-auditRetentionHorizon())
 	plansCutoff := now.Add(-kobiPlansRetentionHorizon())
+	notificationsCutoff := now.Add(-notificationsRetentionHorizon())
 	insightsCutoff := now.Add(-insightsRetentionHorizon())
 	findingsCutoff := now.Add(-findingsRetentionHorizon())
 	conversationsCutoff := now.Add(-conversationsRetentionHorizon())
 	for _, org := range orgs {
+		// The bell, keyed by the org the request resolves
+		// (auth.ContextTenantID), which is the default org's name on a
+		// single-org install: conversationTenants prunes under both keys.
+		if d.notifications != nil {
+			for _, key := range conversationTenants(org) {
+				if n, err := d.notifications.PruneOrg(key, notificationsCutoff); err != nil {
+					warn("retention: notifications prune failed",
+						slog.String("org", key), slog.String("error", err.Error()))
+				} else {
+					totalNotifications += n
+				}
+			}
+		}
 		// Kobi Plans follow their own horizon, like the audit trail. Keyed like
 		// the conversations they come from (conversationTenants).
 		if d.plans != nil {
@@ -339,6 +365,7 @@ func runRetentionPass(d retentionDeps, now time.Time) {
 		slog.Int("conversations_pruned", totalConversations),
 		slog.Int("copilot_feedback_pruned", totalFeedback),
 		slog.Int("kobi_plans_pruned", totalPlans),
+		slog.Int("notifications_pruned", totalNotifications),
 		slog.Int("expired_refresh_tokens_pruned", refreshPruned),
 	)
 	if failed == 0 {

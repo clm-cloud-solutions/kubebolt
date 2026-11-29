@@ -384,6 +384,11 @@ func (h *Handlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 			)
 		}
 	}
+	// What else belongs to the person (their notifications bell) goes with
+	// them. Best effort: the user row is already gone.
+	if h.onUserDeleted != nil {
+		h.onUserDeleted(r.Context(), ContextTenantID(r), id)
+	}
 
 	respondJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

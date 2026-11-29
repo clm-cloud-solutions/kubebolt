@@ -60,6 +60,7 @@ const GLOBAL_ROUTES = [
   '/security', // + /security/{configuration,permissions,compliance,runtime}
   '/admin', // access · agents · ai · system · api-tokens
   '/plans', // Kobi Plans: la lista y /plans/:id, registros guardados; responden con el cluster caído
+  '/settings', // la cuenta de la persona: Profile · Security · Notifications (?tab=)
   // La edición añade las suyas: /account (plan & usage) y /platform (consola
   // del operador) sólo existen en EE, y se declaran en su registry.
   ...eeRouteScopes.global,

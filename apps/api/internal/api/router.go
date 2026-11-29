@@ -273,6 +273,15 @@ func NewRouter(
 			// live from the ingest gate; the Overview's truncation banner reads it.
 			r.Get("/account/capabilities", h.handleAccountCapabilities)
 			r.Get("/account/usage", h.handleAccountUsage)
+			// The personal notifications bell (user_notifications.go): the
+			// caller's own notices and preferences, any role, outside
+			// requireConnector so a dead cluster does not switch it off.
+			r.Get("/notifications/unread", h.handleNotificationsUnread)
+			r.Get("/notifications", h.handleNotificationsList)
+			r.Post("/notifications/read-all", h.handleNotificationsReadAll)
+			r.Post("/notifications/{id}/read", h.handleNotificationRead)
+			r.Get("/notifications/preferences", h.handleGetNotificationPreferences)
+			r.Put("/notifications/preferences", h.handlePutNotificationPreferences)
 			// The org's external MCP connectors: the read-only doors Kobi uses
 			// into the org's own cloud accounts. OUTSIDE requireConnector — a
 			// cloud account is not a cluster, and an install with no cluster yet

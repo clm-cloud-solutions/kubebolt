@@ -37,12 +37,14 @@ const globalPaths = pathsOfConst('globalSections')
 const adminPaths = pathsOfConst('adminItems')
 // `platformItems` (la consola cross-org) sólo existe en el Sidebar de EE; el
 // test de esa edición la cubre.
+const accountPaths = pathsOfConst('accountItems')
 
 describe('split del sidebar — cada menú sólo lleva rutas de su altitud', () => {
   it('las tablas se leen (si no, el resto no prueba nada)', () => {
     expect(clusterPaths.length).toBeGreaterThan(25)
     expect(globalPaths.length).toBeGreaterThanOrEqual(3)
     expect(adminPaths.length).toBeGreaterThanOrEqual(4)
+    expect(accountPaths.length).toBeGreaterThanOrEqual(1)
   })
 
   it('el menú de cluster no enlaza nada global', () => {
@@ -51,9 +53,9 @@ describe('split del sidebar — cada menú sólo lleva rutas de su altitud', () 
   })
 
   it('el menú global no enlaza nada de cluster', () => {
-    // Administración se pinta dentro del menú global, así que entra en la
-    // misma comprobación.
-    const all = [...globalPaths, ...adminPaths]
+    // Administración y Account se pintan dentro del menú global, así que
+    // entran en la misma comprobación.
+    const all = [...globalPaths, ...adminPaths, ...accountPaths]
     const wrong = all.filter((p) => routeScope(p) !== 'global')
     expect(wrong, `rutas de cluster en el menú global: ${wrong.join(', ')}`).toEqual([])
   })
