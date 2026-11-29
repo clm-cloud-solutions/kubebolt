@@ -188,10 +188,9 @@ func (b *bellInsights) onResolvedInsight(clusterName string, in models.Insight) 
 	if b == nil || in.Severity != "critical" || in.ID == "" {
 		return
 	}
-	org := in.TenantID
-	if org == "" {
-		org = auth.DefaultTenantName
-	}
+	// The key the bell's requests read, not the engine's org id: they
+	// differ on a single-org install.
+	org := auth.RequestTenantKey(in.TenantID)
 	select {
 	case b.queue <- bellInsightJob{org: org, id: in.ID, msg: resolvedMessage(in, clusterName)}:
 	default:
@@ -206,10 +205,9 @@ func (b *bellInsights) onNewInsight(clusterName string, in models.Insight) {
 	if b == nil || in.Severity != "critical" || in.ID == "" {
 		return
 	}
-	org := in.TenantID
-	if org == "" {
-		org = auth.DefaultTenantName
-	}
+	// The key the bell's requests read, not the engine's org id: they
+	// differ on a single-org install.
+	org := auth.RequestTenantKey(in.TenantID)
 	alone, start, count := b.bursts.record(org+"|"+in.ClusterID, bellBurstThreshold, bellBurstWindow)
 	select {
 	case b.queue <- bellInsightJob{org: org, id: in.ID, msg: criticalMessage(in, clusterName, alone, start, count)}:

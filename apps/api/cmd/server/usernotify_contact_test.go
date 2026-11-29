@@ -13,6 +13,7 @@ import (
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 func TestContactStates(t *testing.T) {
+	withMultiTenantMain(t)
 	recs := []channel.AgentRecord{
 		// c1: one node gone, one alive → alive.
 		{TenantID: "o1", ClusterID: "c1", AgentID: "a", LastSeen: t0, DisconnectedAt: t0},
@@ -75,6 +76,7 @@ func TestContactKey(t *testing.T) {
 
 // One process, one org, a team of two: the detector end to end.
 func TestContactDetector_LostThenBack(t *testing.T) {
+	withMultiTenantMain(t)
 	agents := channel.NewMemoryAgentStore()
 	notices := bellTestStore(t)
 	users := fakeBellUsers{users: []auth.User{{ID: "ana", Role: auth.RoleViewer}, {ID: "bo", Role: auth.RoleAdmin}}}
@@ -150,6 +152,7 @@ func TestContactDetector_LostThenBack(t *testing.T) {
 // Three organizations losing contact in the same minutes is KubeBolt's
 // outage (N12): the bell stays quiet.
 func TestContactDetector_OurOutageIsQuiet(t *testing.T) {
+	withMultiTenantMain(t)
 	agents := channel.NewMemoryAgentStore()
 	notices := bellTestStore(t)
 	users := fakeBellUsers{users: []auth.User{{ID: "ana", Role: auth.RoleAdmin}}}
@@ -167,5 +170,16 @@ func TestContactDetector_OurOutageIsQuiet(t *testing.T) {
 		if len(page) != 0 {
 			t.Fatalf("%s was told about our own outage: %+v", org, page)
 		}
+	}
+}
+
+// A single-org install keys every request under the default org's name, while
+// the agent records carry the org's generated id: the states must use the
+// former, or the bell writes where nobody reads.
+func TestContactStates_SingleOrgUsesTheRequestKey(t *testing.T) {
+	recs := []channel.AgentRecord{{TenantID: "e84d526e-uuid", ClusterID: "c1", AgentID: "a", LastSeen: t0, DisconnectedAt: t0}}
+	states := contactStates(recs, t0.Add(10*time.Minute), 0)
+	if len(states) != 1 || states[0].org != auth.DefaultTenantName {
+		t.Fatalf("states = %+v, want the default org's key", states)
 	}
 }

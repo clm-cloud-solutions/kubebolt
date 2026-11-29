@@ -65,10 +65,9 @@ func contactStates(recs []channel.AgentRecord, now time.Time, staleAfter time.Du
 	}
 	by := map[string]*acc{}
 	for _, r := range recs {
-		org := r.TenantID
-		if org == "" {
-			org = auth.DefaultTenantName
-		}
+		// The key the bell's requests read, not the record's org id: they
+		// differ on a single-org install.
+		org := auth.RequestTenantKey(r.TenantID)
 		key := org + "|" + r.ClusterID
 		a := by[key]
 		if a == nil {

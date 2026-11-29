@@ -77,6 +77,7 @@ func TestCriticalMessage(t *testing.T) {
 }
 
 func TestBellInsights_OnlyCriticalsReachTheTeam(t *testing.T) {
+	withMultiTenantMain(t)
 	users := fakeBellUsers{users: []auth.User{{ID: "ana", Role: auth.RoleViewer}, {ID: "bo", Role: auth.RoleEditor}}}
 	s := bellTestStore(t)
 	b := newBellInsights(newBellNotifier(s, fakeBellTeams{}, users, nil))
@@ -106,6 +107,7 @@ func TestBellInsights_OnlyCriticalsReachTheTeam(t *testing.T) {
 // A critical that resolves updates its own notice (N5) without changing
 // whether it was read, and creates none for whoever never got one.
 func TestBellInsights_ResolvedUpdatesItsNotice(t *testing.T) {
+	withMultiTenantMain(t)
 	users := fakeBellUsers{users: []auth.User{{ID: "ana", Role: auth.RoleViewer}}}
 	s := bellTestStore(t)
 	b := newBellInsights(newBellNotifier(s, fakeBellTeams{}, users, nil))
@@ -157,5 +159,26 @@ func TestBellInsights_ResolvedUpdatesItsNotice(t *testing.T) {
 		if n.DedupeKey == "episode:ep2" {
 			t.Fatalf("a resolution created a notice: %+v", n)
 		}
+	}
+}
+
+// A single-org install: the engine stamps the org's generated id on the
+// insight, the bell's requests read under the default org's name. The notice
+// must be where they read.
+func TestBellInsights_SingleOrgWritesWhereRequestsRead(t *testing.T) {
+	s := bellTestStore(t)
+	users := fakeBellUsers{users: []auth.User{{ID: "ana", Role: auth.RoleViewer}}}
+	b := newBellInsights(newBellNotifier(s, fakeBellTeams{}, users, nil))
+	b.onNewInsight("prod", models.Insight{ID: "ep1", TenantID: "e84d526e-uuid", ClusterID: "c1", Severity: "critical", Title: "crash"})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		page, _, _ := s.List(context.Background(), auth.DefaultTenantName, "ana", usernotify.ListQuery{Clusters: usernotify.ClusterFilter{All: true}})
+		if len(page) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the notice is not under the key the bell's requests read")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
