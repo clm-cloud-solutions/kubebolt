@@ -50,6 +50,7 @@ import { formatAge, formatCPU, formatMemory } from '@/utils/formatters'
 import type { ResourceItem } from '@/types/kubernetes'
 import { NodeNetworkNote, WorkloadNodeNetworkNote } from './NodeNetworkNote'
 import { PodsPager, usePodPages } from './WorkloadPodsPages'
+import { localRect } from '@/utils/zoom'
 
 // ─── Keys Display ───────────────────────────────────────────────
 
@@ -1087,7 +1088,7 @@ function VirtualLogList({ lines }: { lines: string[] }) {
   return (
     <div
       ref={containerRef}
-      className="overflow-auto h-[calc(100vh-280px)] min-h-[320px] text-[11px] font-mono leading-5"
+      className="overflow-auto h-[calc(100vh/var(--kzv,1)-280px)] min-h-[320px] text-[11px] font-mono leading-5"
     >
       <div style={{ height: totalH, position: 'relative' }}>
         <div style={{ position: 'absolute', top: offsetY, left: 0, right: 0 }}>
@@ -1194,7 +1195,7 @@ function TimeWindowChip({
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return
     const update = () => {
-      const rect = triggerRef.current!.getBoundingClientRect()
+      const rect = localRect(triggerRef.current!)
       setPos({ top: rect.bottom + 4, left: rect.left })
     }
     update()
@@ -1867,7 +1868,7 @@ function YAMLEditor({ value, onChange }: { value: string; onChange: (v: string) 
           // space minus page chrome AND the Section wrapper's own overhead
           // (p-5 padding + title + mb-4 = ~80px). 320px floor for short
           // viewports.
-          '&': { fontSize: '11px', height: 'calc(100vh - 360px)', minHeight: '320px' },
+          '&': { fontSize: '11px', height: 'calc(100vh / var(--kzv, 1) - 360px)', minHeight: '320px' },
           '.cm-scroller': { overflow: 'auto', fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, monospace" },
           '.cm-content': { padding: '12px 0' },
           '.cm-gutters': { backgroundColor: '#0d1117', border: 'none' },

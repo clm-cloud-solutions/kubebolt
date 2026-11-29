@@ -16,6 +16,7 @@ import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { Modal } from '@/components/shared/Modal'
 import { tokenStatusOf, canMutate, expiryOf } from './agentTokenStatus'
+import { localRect } from '@/utils/zoom'
 
 const DEFAULT_TENANT_NAME = 'default'
 
@@ -210,7 +211,7 @@ function ClusterScopeDropdown({ scopedClusters, unscopedClusters, value, onChang
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return
     function recompute() {
-      const rect = buttonRef.current!.getBoundingClientRect()
+      const rect = localRect(buttonRef.current!)
       setPopupPos({
         top: rect.bottom + 4, // 4px gap below the button
         left: rect.left,

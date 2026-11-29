@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useNodeSchedulability } from '@/hooks/useNodeSchedulability'
 import { MutationErrorToast } from '@/components/shared/MutationErrorToast'
 import type { ResourceItem } from '@/types/kubernetes'
+import { localRect, viewportWidth } from '@/utils/zoom'
 
 // NodeActionMenu — three-dot popover anchored to a NodeCard. Lives
 // inside Link-wrapped cards, so every interactive element here MUST
@@ -72,11 +73,11 @@ export function NodeActionMenu({ node, onDrain }: Props) {
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return
     const update = () => {
-      const r = triggerRef.current!.getBoundingClientRect()
+      const r = localRect(triggerRef.current!)
       // Anchor the popover BELOW-RIGHT of the trigger. If it would
       // overflow the right edge of the viewport, flip to the left.
       const popoverWidth = 260
-      const overflowsRight = r.right + popoverWidth > window.innerWidth - 8
+      const overflowsRight = r.right + popoverWidth > viewportWidth() - 8
       const left = overflowsRight ? r.right - popoverWidth : r.left
       setPos({ top: r.bottom + 4, left })
     }

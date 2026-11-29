@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { localRect } from '@/utils/zoom'
 
 // Starfield — a faint twinkling canvas starfield, ported from the site's "3am"
 // hero. Stars are biased toward the upper sky, gently twinkle, and a few are
@@ -46,7 +47,7 @@ export function Starfield({ className }: { className?: string }) {
     }
 
     function resize() {
-      const rect = parent!.getBoundingClientRect()
+      const rect = localRect(parent!)
       w = rect.width
       h = rect.height
       if (w === 0 || h === 0) return

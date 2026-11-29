@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { ResourceItem } from '@/types/kubernetes'
 import { useRolloutHistory } from '@/hooks/useResources'
 import { RolloutStatusPanel } from './RolloutStatusPanel'
+import { localRect } from '@/utils/zoom'
 
 // SetImageModal — UI for the `kubectl set image` equivalent.
 //
@@ -421,7 +422,7 @@ function ImageInputWithSuggestions({
   useLayoutEffect(() => {
     if (!open || !wrapperRef.current) return
     const update = () => {
-      const rect = wrapperRef.current!.getBoundingClientRect()
+      const rect = localRect(wrapperRef.current!)
       setPos({ top: rect.bottom + 4, left: rect.left, width: rect.width })
     }
     update()

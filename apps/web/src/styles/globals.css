@@ -1279,3 +1279,37 @@ input:-webkit-autofill:active {
 @media (prefers-reduced-motion: reduce) {
   .kb-progress-flow { animation: none; }
 }
+
+/* UI density (utils/zoom.ts, index.html): under the root's zoom, Chromium
+   scales viewport units too, so 100vh would end short of the window by the
+   zoom factor and leave a gap at the bottom. Full-height and full-width rules
+   divide by --kzv, the factor measured in this browser (1 without zoom and in
+   Safari). Arbitrary heights such as h-[calc(100vh-360px)] divide the same
+   way where they are written. */
+.h-screen { height: calc(100vh / var(--kzv, 1)); }
+.min-h-screen { min-height: calc(100vh / var(--kzv, 1)); }
+.w-screen { width: calc(100vw / var(--kzv, 1)); }
+
+/* UI density, small text: the zoom shrinks everything, and the app's 9-11px
+   labels (mono captions, badges, chart ticks) and 11-12px descriptions became
+   hard to read. While zoomed, no text renders below --kb-text-floor (11px,
+   tuned on the Insights rules page) unless it was already
+   smaller, and then it keeps its size from scale 1: the effective size is
+   max(N * zoom, min(N, floor)). Spacing, cards and large figures still
+   shrink. Only under [data-zoomed] (index.html), so scale 1 is untouched. */
+:root { --kb-text-floor: 11px; }
+html[data-zoomed] .text-\[7px\] { font-size: max(7px, calc(min(7px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[8px\] { font-size: max(8px, calc(min(8px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[9px\] { font-size: max(9px, calc(min(9px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[9\.5px\] { font-size: max(9.5px, calc(min(9.5px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[10px\] { font-size: max(10px, calc(min(10px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[10\.5px\] { font-size: max(10.5px, calc(min(10.5px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[11px\] { font-size: max(11px, calc(min(11px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[11\.5px\] { font-size: max(11.5px, calc(min(11.5px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[12px\] { font-size: max(12px, calc(min(12px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-\[12\.5px\] { font-size: max(12.5px, calc(min(12.5px, var(--kb-text-floor)) / var(--kz, 1))); }
+html[data-zoomed] .text-xs { font-size: max(0.75rem, calc(min(0.75rem, var(--kb-text-floor)) / var(--kz, 1))); }
+/* Chart axes, reference labels and editors set their size inline (10-11px). */
+html[data-zoomed] .recharts-cartesian-axis-tick-value,
+html[data-zoomed] .recharts-label { font-size: calc(var(--kb-text-floor) / var(--kz, 1)); }
+html[data-zoomed] .cm-editor { font-size: calc(11px / var(--kz, 1)); }

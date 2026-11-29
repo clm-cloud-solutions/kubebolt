@@ -12,6 +12,50 @@
        the API and WebSockets are untouched and Vite HMR keeps working in dev. -->
   <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:" />
 
+  <!-- UI density (src/utils/zoom.ts): on a laptop screen the whole app is
+       scaled down, like the browser's zoom, so more fits without scrolling.
+       Auto: 1 from about 1680x1050 up, down to 0.85 below it; Compact: 0.85;
+       Comfortable: 1. Only where the browser measures zoom the standard way
+       (the root's box is s times its local width: Chromium 128+, Firefox
+       126+); elsewhere (Safari) the scale stays 1. Runs before the first
+       paint. --kzv: how much the zoom scales viewport units (100vh) in THIS
+       browser, measured; full-height rules divide by it (globals.css). -->
+  <script>
+    (function () {
+      var d = document.documentElement;
+      function apply(pref) {
+        if (!pref) {
+          try { pref = localStorage.getItem('kb-density'); } catch (e) { pref = null; }
+        }
+        if (pref !== 'comfortable' && pref !== 'compact') pref = 'auto';
+        var s = 1;
+        if (pref === 'compact') s = 0.85;
+        else if (pref === 'auto') s = Math.max(0.85, Math.min(1, window.innerWidth / 1680, window.innerHeight / 1050));
+        s = Math.round(s * 100) / 100;
+        d.style.zoom = String(s);
+        if (s !== 1 && Math.abs(d.getBoundingClientRect().width / d.offsetWidth - s) > 0.03 * s) {
+          s = 1;
+          d.style.zoom = '1';
+        }
+        d.style.setProperty('--kz', String(s));
+        var v = 1;
+        if (s !== 1) {
+          var p = document.createElement('div');
+          p.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:100vh;visibility:hidden;pointer-events:none';
+          d.appendChild(p);
+          v = s * (p.offsetHeight / window.innerHeight);
+          d.removeChild(p);
+        }
+        d.style.setProperty('--kzv', v.toFixed(3));
+        d.setAttribute('data-density', pref);
+        if (s < 1) d.setAttribute('data-zoomed', ''); else d.removeAttribute('data-zoomed');
+      }
+      window.__kbApplyDensity = apply;
+      apply();
+      window.addEventListener('resize', function () { apply(); }, { passive: true });
+    })();
+  </script>
+
   <title>KubeBolt - Open-source Kubernetes operations</title>
   <meta name="description" content="KubeBolt is the open-source Kubernetes operations platform: health, topology, operations, cost and security in one place, with Kobi, an AI SRE that acts only when you approve." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

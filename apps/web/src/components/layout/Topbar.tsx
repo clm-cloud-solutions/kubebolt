@@ -9,6 +9,7 @@ import { UpdateAvailableChip } from '@/components/layout/UpdateAvailableChip'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { api, API_ORIGIN } from '@/services/api'
 import { useTheme } from '@/contexts/ThemeContext'
+import { DensityControl } from '@/components/layout/DensityControl'
 import { useAdminLanding } from '@/hooks/useAdminLanding'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -501,6 +502,9 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
               {newResourceOpen && <NewResourceModal onClose={() => setNewResourceOpen(false)} />}
             </>
           )}
+
+          {/* Density, then the theme: how the app looks (DensityControl) */}
+          <DensityControl />
 
           {/* Theme toggle */}
           <button
