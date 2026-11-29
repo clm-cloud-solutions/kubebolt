@@ -324,7 +324,11 @@ func NoClusterTools() []string {
 // ToolResult with IsError=true so the caller (LLM or MCP host) can react
 // gracefully.
 func (e *Executor) ExecuteCtx(ctx context.Context, call ToolCall) ToolResult {
-	return explainAgentOffline(redactToolResult(call.Name, e.executeCtx(ctx, call)))
+	res := explainAgentOffline(redactToolResult(call.Name, e.executeCtx(ctx, call)))
+	if strings.HasPrefix(call.Name, "propose_") {
+		res = scrubPlanIDs(res)
+	}
+	return res
 }
 
 // redactedJSONTools return Kubernetes objects whose env, args, annotations or
@@ -370,6 +374,12 @@ func (e *Executor) executeCtx(ctx context.Context, call ToolCall) ToolResult {
 	if call.Name == "get_resource_detail" && e.plans != nil {
 		if t, _, name := nsResourceArgs(parseArgs(call.Input)); (t == "plans" || t == "plan") && name != "" {
 			res.Content, res.IsError = e.readPlan(ctx, name)
+			return res
+		}
+	}
+	if call.Name == "list_resources" && e.plans != nil {
+		if t := stringArg(parseArgs(call.Input), "type"); t == "plans" || t == "plan" {
+			res.Content, res.IsError = e.listPlans(ctx)
 			return res
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kubebolt/kubebolt/apps/api/internal/kobiplan"
 )
@@ -32,30 +33,31 @@ func TestCreatePlan_IsAChatOnlyTool(t *testing.T) {
 	}
 }
 
-// revise_plan passes on the person's values and says what the plan did with
-// them; the card gets the plan, the model never its id.
+// revise_plan finds the plan by its id (never its title: two plans can share
+// one), passes on the person's values and says what the plan did with them.
 func TestRevisePlan(t *testing.T) {
 	p := createdPlan()
 	src := &fakePlanSource{revised: ReviseStepOutcome{Plan: &p, Order: 1, Changed: true}}
-	m, isErr := runPlanToolNamed(t, src, "revise_plan", `{"workload":"kyverno/deployment/cleanup","requests":{"cpu":"30m"}}`)
-	if isErr || m["outcome"] != "revised" || m["note"] != planNoteRevised || m["step"] != float64(1) {
+	m, isErr := runPlanToolNamed(t, src, "revise_plan", `{"plan":"pln_1","workload":"kyverno/deployment/cleanup","requests":{"cpu":"30m"}}`)
+	if isErr || m["outcome"] != "revised" || m["note"] != planNoteRevised || m["step"] != float64(1) || m["id"] != p.ID {
 		t.Fatalf("summary = %v", m)
 	}
-	if src.gotRevise.Workload != "kyverno/deployment/cleanup" || src.gotRevise.Requests["cpu"] != "30m" || len(src.gotRevise.Limits) != 0 {
+	if src.gotRevise.Plan != "pln_1" || src.gotRevise.Workload != "kyverno/deployment/cleanup" || src.gotRevise.Requests["cpu"] != "30m" || len(src.gotRevise.Limits) != 0 {
 		t.Fatalf("request = %+v", src.gotRevise)
 	}
-	if strings.Contains(fmt.Sprint(m), p.ID) {
-		t.Fatal("the plan's id reached the model")
+	// Without the plan's id: nothing to send.
+	if _, isErr := runPlanToolNamed(t, src, "revise_plan", `{"workload":"kyverno/cleanup","requests":{"cpu":"30m"}}`); !isErr {
+		t.Fatal("a revision without the plan's id was sent")
 	}
 
 	src.revised = ReviseStepOutcome{Plan: &p, Order: 1, Refused: "cpu request 5m is under the 7m per pod the engine measured as the P95; the step keeps 10m"}
-	m, _ = runPlanToolNamed(t, src, "revise_plan", `{"workload":"kyverno/cleanup","requests":{"cpu":"5m"}}`)
+	m, _ = runPlanToolNamed(t, src, "revise_plan", `{"plan":"pln_1","workload":"kyverno/cleanup","requests":{"cpu":"5m"}}`)
 	if m["outcome"] != "refused" || !strings.Contains(m["reason"].(string), "under the 7m per pod") {
 		t.Fatalf("refused = %v", m)
 	}
 
 	// No value the person gave: nothing to send.
-	if _, isErr := runPlanToolNamed(t, src, "revise_plan", `{"workload":"kyverno/cleanup"}`); !isErr {
+	if _, isErr := runPlanToolNamed(t, src, "revise_plan", `{"plan":"pln_1","workload":"kyverno/cleanup"}`); !isErr {
 		t.Fatal("a revision without values was sent")
 	}
 }
@@ -68,6 +70,11 @@ type fakePlanSource struct {
 	gotRevise ReviseStepRequest
 	read      *kobiplan.Plan
 	readErr   error
+	list      []kobiplan.Plan
+}
+
+func (f *fakePlanSource) ListPlans(context.Context) ([]kobiplan.Plan, error) {
+	return f.list, f.err
 }
 
 func (f *fakePlanSource) ReadPlan(_ context.Context, id string) (*kobiplan.Plan, error) {
@@ -241,17 +248,18 @@ func TestUnitsLabel_NamesOnlyWhatIsFreed(t *testing.T) {
 	}
 }
 
-// The chat's plan card finds its plan through the result's Plan, which the
-// model never reads; the content stays without ids.
-func TestCreatePlan_TheCardGetsTheIDTheModelDoesNot(t *testing.T) {
+// The chat's plan card finds its plan through the result's Plan; the model
+// gets the id too, for revise_plan (plans are found by id, never by title),
+// and names the plan by its title to the person.
+func TestCreatePlan_TheCardAndTheModelGetTheID(t *testing.T) {
 	p := createdPlan()
 	e := NewExecutor(nil).WithPlans(&fakePlanSource{out: CreatePlanOutcome{Created: &p}})
 	content, _, ref := e.runCreatePlan(context.Background(), parseArgs(json.RawMessage(`{"kind":"rightsizing"}`)))
 	if ref == nil || ref.ID != "pln_1" || ref.Outcome != "created" {
 		t.Fatalf("ref = %+v, want pln_1 created", ref)
 	}
-	if strings.Contains(content, "pln_1") {
-		t.Error("the plan id reached the model's content")
+	if !strings.Contains(content, `"id":"pln_1"`) {
+		t.Error("the model did not get the plan's id for its tool calls")
 	}
 
 	existing := NewExecutor(nil).WithPlans(&fakePlanSource{out: CreatePlanOutcome{Existing: &p}})
@@ -331,17 +339,97 @@ func TestReadPlan_ThroughItsPage(t *testing.T) {
 		return e.executeCtx(context.Background(), ToolCall{ID: "c", Name: "get_resource_detail", Input: json.RawMessage(input)})
 	}
 	got := call(`{"type":"plans","namespace":"_","name":"pln_x"}`)
-	if got.IsError || !strings.Contains(got.Content, `"title":"Consolidation"`) || !strings.Contains(got.Content, "kobi-plans procedure") || strings.Contains(got.Content, "pln_x") {
+	if got.IsError || !strings.Contains(got.Content, `"title":"Consolidation"`) || !strings.Contains(got.Content, "kobi-plans procedure") || !strings.Contains(got.Content, `"id":"pln_x"`) {
 		t.Fatalf("read = %v %s", got.IsError, got.Content)
 	}
 	src.readErr = ErrPlanOtherCluster
 	if got := call(`{"type":"plans","namespace":"_","name":"pln_x"}`); !got.IsError || !strings.Contains(got.Content, "another cluster") {
 		t.Fatalf("other cluster = %s", got.Content)
 	}
-	if got := call(`{"type":"plans","namespace":"_","name":"pln_nope"}`); !got.IsError || !strings.Contains(got.Content, "no such plan") {
+	if got := call(`{"type":"plans","namespace":"_","name":"pln_nope"}`); !got.IsError || !strings.Contains(got.Content, "no plan with that id") {
 		t.Fatalf("missing = %s", got.Content)
 	}
 	if got := NewExecutor(nil).executeCtx(context.Background(), ToolCall{ID: "c", Name: "get_resource_detail", Input: json.RawMessage(`{"type":"plans","namespace":"_","name":"pln_x"}`)}); strings.Contains(got.Content, "Consolidation") {
 		t.Fatal("an executor without the chat's plans read a plan")
+	}
+}
+
+// Reading a plan is said where the chat looks: get_resource_detail's chat
+// description, and a plan page's current_view line. The public catalogue
+// (MCP), where no plan is read, keeps its own wording.
+func TestKobiIsToldHowToReadAPlan(t *testing.T) {
+	for _, d := range ChatToolDefinitions(true, true) {
+		if d.Name == "get_resource_detail" && !strings.Contains(d.Description, "type plans") {
+			t.Fatalf("chat description = %q", d.Description)
+		}
+	}
+	for _, d := range ToolDefinitions() {
+		if d.Name == "get_resource_detail" && strings.Contains(d.Description, "Kobi Plan") {
+			t.Fatal("the catalogue offers plans where none is read")
+		}
+	}
+	at := time.Date(2026, 11, 29, 21, 0, 0, 0, time.UTC)
+	want := " (a Kobi Plan's page: read the plan with get_resource_detail, type plans, namespace _, name pln_x; never quote the id)\n"
+	for _, got := range []string{
+		BuildTurnContext("/plans/pln_x", at, ""),
+		BuildTurnContext("/plans/pln_x?tab=steps", at, ""),
+		BuildSessionContext("agent:c1", "dev", "/plans/pln_x", at, ""),
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("plan page:\n%s", got)
+		}
+	}
+	if got := BuildTurnContext("/plans", at, ""); !strings.Contains(got, "list_resources, type plans") {
+		t.Fatalf("the plans list:\n%s", got)
+	}
+	for _, path := range []string{"/plans/", "/deployments/default/api", ""} {
+		if got := BuildTurnContext(path, at, ""); strings.Contains(got, "Kobi Plan") {
+			t.Fatalf("%q got the plan note:\n%s", path, got)
+		}
+	}
+}
+
+// «Which plans do I have?»: list_resources with type plans lists the
+// cluster's plans, a row each without steps or ids; none says how to start
+// one; outside the chat, nothing changes.
+func TestListPlans_ThroughListResources(t *testing.T) {
+	live := kobiplan.Plan{ID: "pln_a", Kind: kobiplan.KindRightsizing, Title: "Plan de ahorro", Status: kobiplan.StatusExported,
+		Steps: []kobiplan.Step{{ID: "s1", Status: kobiplan.StepPending}, {ID: "s2", Status: kobiplan.StepApplied}}}
+	done := kobiplan.Plan{ID: "pln_b", Kind: kobiplan.KindRightsizing, Title: "Antiguo", Status: kobiplan.StatusVerified}
+	src := &fakePlanSource{list: []kobiplan.Plan{live, done}}
+	e := NewExecutor(nil).WithPlans(src)
+	got := e.executeCtx(context.Background(), ToolCall{ID: "c", Name: "list_resources", Input: json.RawMessage(`{"type":"plans"}`)})
+	if got.IsError || !strings.Contains(got.Content, `"title":"Plan de ahorro"`) || !strings.Contains(got.Content, `"title":"Antiguo"`) ||
+		!strings.Contains(got.Content, `"pending":1`) || !strings.Contains(got.Content, `"total":2`) || !strings.Contains(got.Content, `"id":"pln_a"`) {
+		t.Fatalf("list = %v %s", got.IsError, got.Content)
+	}
+	src.list = nil
+	if got := e.executeCtx(context.Background(), ToolCall{ID: "c", Name: "list_resources", Input: json.RawMessage(`{"type":"plans"}`)}); got.IsError || !strings.Contains(got.Content, "No Kobi Plan") {
+		t.Fatalf("empty = %s", got.Content)
+	}
+	src.err = fmt.Errorf("store down")
+	if got := e.executeCtx(context.Background(), ToolCall{ID: "c", Name: "list_resources", Input: json.RawMessage(`{"type":"plans"}`)}); !got.IsError {
+		t.Fatalf("a failing store listed: %s", got.Content)
+	}
+	if got := NewExecutor(nil).executeCtx(context.Background(), ToolCall{ID: "c", Name: "list_resources", Input: json.RawMessage(`{"type":"plans"}`)}); strings.Contains(got.Content, "Kobi Plan") {
+		t.Fatal("an executor without the chat's plans listed plans")
+	}
+	for _, d := range ChatToolDefinitions(true, true) {
+		if d.Name == "list_resources" && !strings.Contains(d.Description, "Kobi Plans") {
+			t.Fatalf("the chat's list_resources does not say it lists plans: %q", d.Description)
+		}
+	}
+}
+
+// Kobi sees plan ids for its tool calls; an action card is the person's, so
+// an id that slips into a proposal is taken out there.
+func TestProposalsCarryNoPlanID(t *testing.T) {
+	res := scrubPlanIDs(ToolResult{Content: `{"kind":"action_proposal","rationale":"Paso 1 del plan pln_1372f505624a4d27bdb8634c01d8445f: cpu 50m"}`})
+	if strings.Contains(res.Content, "pln_") || !strings.Contains(res.Content, "Paso 1 del plan the plan: cpu 50m") {
+		t.Fatalf("scrubbed = %s", res.Content)
+	}
+	var v map[string]interface{}
+	if err := json.Unmarshal([]byte(res.Content), &v); err != nil {
+		t.Fatalf("the proposal is no longer JSON: %v", err)
 	}
 }

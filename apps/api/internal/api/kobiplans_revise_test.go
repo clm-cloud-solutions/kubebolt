@@ -93,11 +93,11 @@ func TestPlanSourceReviseStep(t *testing.T) {
 	src := planSource{h: &handlers{}, store: kobiPlanStore(), tenant: "org-1", userName: "ana"}
 	ctx := auth.WithTenantID(t.Context(), "org-1")
 
-	out, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/deployment/cleanup", Requests: map[string]string{"cpu": "30m"}})
+	out, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: "pln_a", Workload: "kyverno/deployment/cleanup", Requests: map[string]string{"cpu": "30m"}})
 	if err != nil || !out.Changed || out.Order != 1 || out.Plan.Version != 2 || !out.Plan.Steps[0].Imposed {
 		t.Fatalf("revise: %+v, %v", out, err)
 	}
-	out, err = src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "5m"}})
+	out, err = src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: "pln_a", Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "5m"}})
 	if err != nil || out.Refused == "" || !strings.Contains(out.Refused, "under the 6m per pod") {
 		t.Fatalf("refuse: %+v, %v", out, err)
 	}
@@ -105,28 +105,34 @@ func TestPlanSourceReviseStep(t *testing.T) {
 		t.Fatalf("after the refusal: %+v", stored.Notes)
 	}
 	// Another workload, another cluster: nothing to revise.
-	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/other", Requests: map[string]string{"cpu": "30m"}}); err == nil {
+	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: "pln_a", Workload: "kyverno/other", Requests: map[string]string{"cpu": "30m"}}); err == nil {
 		t.Fatal("a workload with no step was revised")
 	}
-	if _, err := src.reviseStepOn(ctx, "c-lab", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "30m"}}); err == nil {
+	if _, err := src.reviseStepOn(ctx, "c-lab", copilot.ReviseStepRequest{Plan: "pln_a", Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "30m"}}); err == nil {
 		t.Fatal("another cluster's plan was revised")
 	}
 	// A value for a dimension the step does not change is refused.
-	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Limits: map[string]string{"cpu": "1"}}); err == nil {
+	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: "pln_a", Workload: "kyverno/cleanup", Limits: map[string]string{"cpu": "1"}}); err == nil {
 		t.Fatal("a limit the step does not change was taken")
 	}
 
-	// Two live plans with the workload: the title picks one.
+	// Two live plans with one title and the workload: the id picks one, never
+	// the title (2026-11-29: a draft and an exported plan both «… - Kyverno»).
 	q := routePlan("pln_b", "c-dev", now, kobiplan.RiskLow)
-	q.Title = "Otro plan"
+	q.Title = p.Title
 	if err := kobiPlanStore().Create(q); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "40m"}}); err == nil || !strings.Contains(err.Error(), "«Otro plan»") {
-		t.Fatalf("two plans: %v", err)
-	}
-	out, err = src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Plan: "otro plan", Requests: map[string]string{"cpu": "40m"}})
+	out, err = src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: "pln_b", Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "45m"}})
 	if err != nil || out.Plan.ID != "pln_b" {
-		t.Fatalf("by title: %+v, %v", out, err)
+		t.Fatalf("by id: %+v, %v", out, err)
+	}
+	for _, plan := range []string{p.Title, "pln_nope"} {
+		if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Plan: plan, Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "45m"}}); err == nil || !strings.Contains(err.Error(), "has the id") {
+			t.Fatalf("%q must be said as no such plan: %v", plan, err)
+		}
+	}
+	if _, err := src.reviseStepOn(ctx, "c-dev", copilot.ReviseStepRequest{Workload: "kyverno/cleanup", Requests: map[string]string{"cpu": "45m"}}); err == nil || !strings.Contains(err.Error(), "by its id") {
+		t.Fatalf("without the plan's id: %v", err)
 	}
 }
