@@ -52,13 +52,13 @@ beforeEach(() => {
 })
 
 describe('PlansListPage', () => {
-  it('lists the live plans, marked as a beta, each linking to its view', async () => {
+  it('lists the live plans, marked as a preview, each linking to its view', async () => {
     listPlans.mockResolvedValue({ plans: [row] })
     renderPage()
     const link = await screen.findByText('Plan de ahorro Kyverno')
     expect(link.closest('a')?.getAttribute('href')).toBe('/plans/pln_1')
     expect(listPlans).toHaveBeenCalledWith({ status: ['draft', 'exported'], cluster: undefined, limit: 200 })
-    expect(screen.getByText('Beta')).toBeTruthy()
+    expect(screen.getByText('Preview')).toBeTruthy()
     // What it frees: the money and what it is the price of, never «savings».
     expect(screen.getByText('Frees')).toBeTruthy()
     expect(screen.queryByText('Savings')).toBeNull()

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, ChevronRight, Upload } from 'lucide-react'
 import { BarList, KPI_COLOR, SplitBar } from '@/components/shared/kpi/MiniCharts'
 import { KpiCard } from '@/components/shared/kpi/KpiCard'
-import { BetaPill } from './PlansBeta'
+import { PreviewPill } from './PlansPreview'
 import { DiscardPlanButton } from './DiscardPlanButton'
 import { VerifyPlanButton } from './VerifyPlanButton'
 import type { KobiPlanView, PlanRisk } from '@/types/kobiPlans'
@@ -38,7 +38,7 @@ export function PlanHeader({ plan, context, onExport }: { plan: KobiPlanView; co
           <div className="min-w-0 flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold text-kb-text-primary tracking-tight">{plan.title}</h1>
-              <BetaPill />
+              <PreviewPill />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Pill>{plan.kind}</Pill>

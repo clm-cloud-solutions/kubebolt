@@ -86,10 +86,10 @@ export function PlanCardBody({ plan, existing }: { plan: KobiPlanView; existing:
             PLAN · {plan.kind.toUpperCase()} · v{plan.version}
           </span>
           <span
-            title="Kobi Plans is in beta: it works, and we want your feedback to shape it."
+            title="Kobi Plans is in preview: it works, and we want your feedback to shape it."
             className="inline-flex items-center px-1.5 py-px rounded-full bg-kobi-accent-light text-kobi-accent text-[9px] font-mono font-semibold uppercase tracking-[0.08em]"
           >
-            Beta
+            Preview
           </span>
         </span>
         <StatusBadge label={statusWords(status, plan.effectiveExpiredReason)} />

@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Kobi Plans is marked Preview, not Beta.** It reaches a release for the
+  first time, with no use behind it yet, and its shape may still change.
+  Preview says that; it moves to Beta when it has sustained use and a settled
+  shape. The sidebar item, the pill on the plan pages and the chat's plan card
+  say Preview. Cost stays Beta.
+
 ## [2.7.4] — 2026-11-25
 
 VictoriaMetrics and vmagent move to v1.157.0, built on a Go that fixes

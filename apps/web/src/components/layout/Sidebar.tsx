@@ -201,9 +201,9 @@ const globalSections: NavSection[] = [
       { label: 'Home', path: '/home', icon: <House className="w-4 h-4" /> },
       { label: 'Fleet', path: '/fleet', icon: <Boxes className="w-4 h-4" /> },
       { label: 'Security', path: '/security', icon: <ShieldAlert className="w-4 h-4" /> },
-      // Kobi Plans (Beta): where a plan is found again once its conversation
+      // Kobi Plans (Preview): where a plan is found again once its conversation
       // is closed, until the Kobi Workspace holds them (plans-10).
-      { label: 'Plans', path: '/plans', icon: <ClipboardList className="w-4 h-4" />, badge: 'Beta' },
+      { label: 'Plans', path: '/plans', icon: <ClipboardList className="w-4 h-4" />, badge: 'Preview' },
       ...eePinnedFor('global'),
     ],
   },
