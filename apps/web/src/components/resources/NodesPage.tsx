@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
 import { useResources } from '@/hooks/useResources'
@@ -18,6 +18,8 @@ import { RangeSelector } from '@/components/shared/RangeSelector'
 import { useDashboardRange } from '@/hooks/useDashboardRange'
 import { HoverTooltip, TooltipHeader, TooltipRow } from '@/components/shared/Tooltip'
 import { api } from '@/services/api'
+import { Th, TD, TR } from '@/components/shared/table/Th'
+import { ViewToggle, useStoredView } from '@/components/shared/ViewToggle'
 import { formatCPU, formatMemory } from '@/utils/formatters'
 import {
   useNodeStress,
@@ -55,22 +57,7 @@ function NodeCard({
   const hasMetrics = cpuUsage > 0 || memUsage > 0
   const unschedulable = (node as unknown as { unschedulable?: boolean }).unschedulable === true
 
-  // Node severity drives the colored left accent — memory usage is the
-  // binding signal (CPU rarely pressures a node before memory), with
-  // PSI memory as a corroborating axis.
-  const severity: 'ok' | 'warn' | 'crit' =
-    node.status !== 'Ready'
-      ? 'crit'
-      : memPercent >= 90 || (stress && stress.psiMemory >= PSI_CRIT)
-        ? 'crit'
-        : memPercent >= 80 || (stress && stress.psiMemory >= PSI_WARN)
-          ? 'warn'
-          : 'ok'
-  // Severity colours the status dot (it used to paint a rail down the card's
-  // left edge): not ready and memory/PSI pressure both read at a glance,
-  // without washing the card — the same grammar as Fleet's cluster cards.
-  const dotClass =
-    severity === 'crit' ? 'bg-status-error' : severity === 'warn' ? 'bg-status-warn' : 'bg-status-ok'
+  const dotClass = nodeDotClass(node, memPercent, stress)
 
   return (
     <Link to={`/nodes/_/${node.name}`} className="kb-panel kb-panel-hover block p-5 overflow-hidden">
@@ -152,8 +139,53 @@ function NodeCard({
   )
 }
 
+// nodeDotClass colours a node's status dot. Memory usage is the binding
+// signal (CPU rarely pressures a node before memory), with PSI memory as a
+// corroborating axis; a node that is not Ready is critical. The dot used to
+// paint a rail down the card's left edge; a dot reads at a glance without
+// washing the card, the same grammar as Fleet's cluster cards.
+function nodeDotClass(node: ResourceItem, memPercent: number, stress?: NodeStress): string {
+  const severity: 'ok' | 'warn' | 'crit' =
+    node.status !== 'Ready'
+      ? 'crit'
+      : memPercent >= 90 || (stress && stress.psiMemory >= PSI_CRIT)
+        ? 'crit'
+        : memPercent >= 80 || (stress && stress.psiMemory >= PSI_WARN)
+          ? 'warn'
+          : 'ok'
+  return severity === 'crit' ? 'bg-status-error' : severity === 'warn' ? 'bg-status-warn' : 'bg-status-ok'
+}
+
 function NodeStressRow({ stress }: { stress: NodeStress }) {
+  return (
+    <div className="mt-3 flex items-center justify-between text-[10px] font-mono">
+      <span className="text-kb-text-tertiary">
+        Load <LoadNumbers stress={stress} />
+      </span>
+      <PsiBadge stress={stress} />
+    </div>
+  )
+}
+
+function LoadNumbers({ stress }: { stress: NodeStress }) {
+  return (
+    <>
+      <span className="text-kb-text-secondary tabular-nums">{stress.load1.toFixed(2)}</span>
+      <span className="text-kb-text-tertiary/60"> · </span>
+      <span className="text-kb-text-secondary tabular-nums">{stress.load5.toFixed(2)}</span>
+      <span className="text-kb-text-tertiary/60"> · </span>
+      <span className="text-kb-text-secondary tabular-nums">{stress.load15.toFixed(2)}</span>
+    </>
+  )
+}
+
+// PsiBadge shows the worst pressure axis once it passes the WARN threshold, so
+// quiet nodes stay quiet. The Activity icon says "this is a stress signal"
+// before the percentage is read; the tooltip carries the per-axis breakdown,
+// so an operator hovering a yellow badge can tell CPU, IO and memory apart.
+function PsiBadge({ stress }: { stress: NodeStress }) {
   const psi = classifyPSI(stress)
+  if (!psi) return null
   const worstAxis = (() => {
     const m = Math.max(stress.psiCpu, stress.psiIo, stress.psiMemory)
     if (m === stress.psiCpu) return 'cpu'
@@ -188,41 +220,28 @@ function NodeStressRow({ stress }: { stress: NodeStress }) {
       </div>
     </>
   )
-
   return (
-    <div className="mt-3 flex items-center justify-between text-[10px] font-mono">
-      <span className="text-kb-text-tertiary">
-        Load <span className="text-kb-text-secondary tabular-nums">{stress.load1.toFixed(2)}</span>
-        <span className="text-kb-text-tertiary/60"> · </span>
-        <span className="text-kb-text-secondary tabular-nums">{stress.load5.toFixed(2)}</span>
-        <span className="text-kb-text-tertiary/60"> · </span>
-        <span className="text-kb-text-secondary tabular-nums">{stress.load15.toFixed(2)}</span>
+    <HoverTooltip body={psiTooltip}>
+      <span
+        className={`flex items-center gap-1 px-1.5 py-0.5 rounded ${
+          psi === 'crit'
+            ? 'bg-status-error-dim text-status-error'
+            : 'bg-status-warn-dim text-status-warn'
+        }`}
+        onClick={(e) => {
+          // The card is a <Link> and the table row navigates on click. The
+          // badge is purely informational: keep clicks local so hovering for
+          // the tooltip doesn't drill in.
+          e.preventDefault()
+          e.stopPropagation()
+        }}
+      >
+        <Activity className="w-3 h-3" />
+        <span className="text-[9px] font-semibold uppercase tracking-[0.04em]">
+          PSI {worstPct.toFixed(0)}%
+        </span>
       </span>
-      {psi && (
-        <HoverTooltip body={psiTooltip}>
-          <span
-            className={`flex items-center gap-1 px-1.5 py-0.5 rounded ${
-              psi === 'crit'
-                ? 'bg-status-error-dim text-status-error'
-                : 'bg-status-warn-dim text-status-warn'
-            }`}
-            onClick={(e) => {
-              // The card itself is wrapped in a <Link>, so any click
-              // bubbles to navigation. The badge is purely informational
-              // — keep clicks local so hovering for the tooltip doesn't
-              // accidentally drill in.
-              e.preventDefault()
-              e.stopPropagation()
-            }}
-          >
-            <Activity className="w-3 h-3" />
-            <span className="text-[9px] font-semibold uppercase tracking-[0.04em]">
-              PSI {worstPct.toFixed(0)}%
-            </span>
-          </span>
-        </HoverTooltip>
-      )}
-    </div>
+    </HoverTooltip>
   )
 }
 
@@ -247,11 +266,13 @@ function NodeBadges({
   memPercent,
   stress,
   isIdle,
+  className = 'mb-2.5',
 }: {
   node: ResourceItem
   memPercent: number
   stress?: NodeStress
   isIdle: boolean
+  className?: string
 }) {
   const badges: Array<{ text: string; tone: 'warn' | 'crit' | 'info' }> = []
   if (node.status === 'Ready') {
@@ -271,7 +292,7 @@ function NodeBadges({
     info: 'bg-status-info-dim text-status-info',
   }
   return (
-    <div className="flex flex-wrap gap-1.5 mb-2.5">
+    <div className={`flex flex-wrap gap-1.5 ${className}`}>
       {badges.map((b) => (
         <span
           key={b.text}
@@ -280,6 +301,143 @@ function NodeBadges({
           {b.text}
         </span>
       ))}
+    </div>
+  )
+}
+
+// NodesTable is the same nodes, one row each: what a card shows, in columns
+// that compare down the page. Cards fit about six nodes on a laptop screen; a
+// table fits three times that. The row opens the node; the name is its link
+// for the keyboard.
+function NodesTable({
+  nodes,
+  stress,
+  idleName,
+  onDrain,
+}: {
+  nodes: ResourceItem[]
+  stress: Record<string, NodeStress>
+  idleName: string
+  onDrain: (node: ResourceItem) => void
+}) {
+  const navigate = useNavigate()
+  const anyStress = nodes.some((n) => stress[String(n.name)])
+  return (
+    <div className="kb-panel overflow-x-auto mb-5">
+      <table className="w-full text-left">
+        <thead>
+          <tr className="border-b border-kb-border">
+            <Th>Node</Th>
+            <Th>CPU</Th>
+            <Th>Memory</Th>
+            <Th>Pods</Th>
+            {anyStress && <Th className="hidden lg:table-cell">Load 1m · 5m · 15m</Th>}
+            <Th className="hidden xl:table-cell">Kubelet · runtime</Th>
+            <Th>
+              <span className="sr-only">Actions</span>
+            </Th>
+          </tr>
+        </thead>
+        <tbody>
+          {nodes.map((node) => {
+            const name = String(node.name)
+            const st = stress[name]
+            const cpuPercent = Number(node.cpuPercent ?? 0)
+            const memPercent = Number(node.memoryPercent ?? 0)
+            const cpuUsage = Number(node.cpuUsage ?? 0)
+            const memUsage = Number(node.memoryUsage ?? 0)
+            const hasMetrics = cpuUsage > 0 || memUsage > 0
+            const podCount = Number(node.podCount ?? 0)
+            const podCapacity = Number(node.podCapacity ?? 110)
+            const unschedulable = (node as unknown as { unschedulable?: boolean }).unschedulable === true
+            const meta = nodeMeta(node)
+            const runtime = [node.kubeletVersion, node.containerRuntime].filter(Boolean).join(' · ')
+            return (
+              <tr key={name} onClick={() => navigate(`/nodes/_/${name}`)} className={TR}>
+                <td className="px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${nodeDotClass(node, memPercent, st)}`} />
+                    <Link
+                      to={`/nodes/_/${name}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-xs font-semibold text-kb-text-primary hover:text-kb-accent truncate"
+                    >
+                      {name}
+                    </Link>
+                    {unschedulable && (
+                      <span
+                        className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-status-warn-dim text-status-warn uppercase tracking-wide whitespace-nowrap"
+                        title="Node is cordoned — new pods will not be scheduled here"
+                      >
+                        SchedulingDisabled
+                      </span>
+                    )}
+                    <NodeBadges node={node} memPercent={memPercent} stress={st} isIdle={name === idleName} className="" />
+                  </div>
+                  {meta && <div className="pl-4 text-[10px] font-mono text-kb-text-tertiary truncate">{meta}</div>}
+                </td>
+                <td className={TD}>
+                  <UsageCell
+                    percent={cpuPercent}
+                    text={hasMetrics ? `${formatCPU(cpuUsage)}/${formatCPU(Number(node.cpuAllocatable ?? 0))}` : `${formatCPU(Number(node.cpuAllocatable ?? 0))} alloc`}
+                    hasMetrics={hasMetrics}
+                  />
+                </td>
+                <td className={TD}>
+                  <UsageCell
+                    percent={memPercent}
+                    text={hasMetrics ? `${formatMemory(memUsage)}/${formatMemory(Number(node.memoryAllocatable ?? 0))}` : `${formatMemory(Number(node.memoryAllocatable ?? 0))} alloc`}
+                    hasMetrics={hasMetrics}
+                  />
+                </td>
+                <td className={TD}>
+                  <UsageCell
+                    percent={podCapacity > 0 ? (podCount / podCapacity) * 100 : 0}
+                    text={`${podCount}/${podCapacity}`}
+                    hasMetrics
+                    showPercent={false}
+                  />
+                </td>
+                {anyStress && (
+                  <td className={`${TD} hidden lg:table-cell`}>
+                    {st ? (
+                      <div className="flex items-center gap-2">
+                        <span className="whitespace-nowrap">
+                          <LoadNumbers stress={st} />
+                        </span>
+                        <PsiBadge stress={st} />
+                      </div>
+                    ) : (
+                      <span className="text-kb-text-tertiary">—</span>
+                    )}
+                  </td>
+                )}
+                <td className={`${TD} text-kb-text-tertiary hidden xl:table-cell whitespace-nowrap`}>{runtime || '—'}</td>
+                <td className="px-2 py-2.5 text-right">
+                  <NodeActionMenu node={node} onDrain={onDrain} />
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// UsageCell: the figure over a thin bar, sized for a table row.
+function UsageCell({ percent, text, hasMetrics, showPercent = true }: { percent: number; text: string; hasMetrics: boolean; showPercent?: boolean }) {
+  return (
+    <div className="w-32">
+      <div className="flex items-baseline justify-between gap-2 mb-1 text-[10px] font-mono whitespace-nowrap">
+        {showPercent && hasMetrics ? (
+          <span className="text-kb-text-primary tabular-nums">{Math.round(percent)}%</span>
+        ) : (
+          <span />
+        )}
+        <span className="text-kb-text-tertiary tabular-nums">{text}</span>
+      </div>
+      <UsageBar percent={hasMetrics ? percent : 0} height={4} />
     </div>
   )
 }
@@ -300,6 +458,7 @@ export function NodesPage() {
   // single instance can render even when the operator opens it from
   // any node card. Keeps state from leaking into NodeCard re-renders.
   const [drainTarget, setDrainTarget] = useState<ResourceItem | null>(null)
+  const [view, chooseView] = useStoredView('kb-nodes-view')
 
   if (isLoading) return <LoadingSpinner />
   if (error) return <ErrorState message={error.message} onRetry={() => refetch()} />
@@ -327,7 +486,8 @@ export function NodesPage() {
           <span className="text-[10px] font-mono px-2.5 py-0.5 rounded bg-kb-elevated text-kb-text-tertiary">
             {nodes.length} total
           </span>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-3">
+            <ViewToggle value={view} onChange={chooseView} label="Nodes view" />
             <DataFreshnessIndicator dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
           </div>
         </div>
@@ -346,17 +506,21 @@ export function NodesPage() {
         <span className="text-[10px] font-mono text-kb-text-tertiary">sorted by pressure</span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 mb-5">
-        {sorted.map((node) => (
-          <NodeCard
-            key={node.name}
-            node={node}
-            onDrain={setDrainTarget}
-            stress={stress[String(node.name)]}
-            isIdle={String(node.name) === idleName}
-          />
-        ))}
-      </div>
+      {view === 'table' ? (
+        <NodesTable nodes={sorted} stress={stress} idleName={idleName} onDrain={setDrainTarget} />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 mb-5">
+          {sorted.map((node) => (
+            <NodeCard
+              key={node.name}
+              node={node}
+              onDrain={setDrainTarget}
+              stress={stress[String(node.name)]}
+              isIdle={String(node.name) === idleName}
+            />
+          ))}
+        </div>
+      )}
       <NodeFleetCharts />
       {drainTarget && (
         <DrainModal node={drainTarget} onClose={() => setDrainTarget(null)} />
