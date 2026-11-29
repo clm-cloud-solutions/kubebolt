@@ -81,6 +81,17 @@ func (r *AgentRecord) HasKubeProxy() bool {
 	return false
 }
 
+// ConnectionDisconnecter is implemented by a store shared across replicas
+// (EE Postgres). An agent that drops from replica A and reconnects through
+// replica B keeps its (cluster_id, agent_id) key, so A's teardown can land
+// after B's Register and mark B's live connection disconnected; the liveness
+// heartbeat skips disconnected records, so nothing healed it. This marks the
+// record only if it still belongs to the connection that is leaving, the one
+// whose Register stamped firstSeen = connectedAt. It reports whether it marked.
+type ConnectionDisconnecter interface {
+	MarkConnectionDisconnected(clusterID, agentID string, connectedAt, at time.Time) (bool, error)
+}
+
 // AgentStore persists the registry across restarts. The interface is
 // extracted so tests can swap a memory impl for the BoltDB one.
 //

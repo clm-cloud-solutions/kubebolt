@@ -585,6 +585,57 @@ export interface BlockedOperationsView {
   available: { id: string; name: string }[]
 }
 
+// The personal notifications bell (/notifications/*): the caller's own
+// notices. Lives only inside the app.
+export type NoticeKind =
+  | 'approval_waiting'
+  | 'approval_resolved'
+  | 'plan_check_failed'
+  | 'plan_verified'
+  | 'cluster_lost'
+  | 'cluster_back'
+  | 'insight_critical'
+  | 'credits_80'
+  | 'credits_100'
+  | 'payment_failed'
+  | 'agent_outdated'
+
+/** GET /notifications/unread — what the bell polls every 30 s. */
+export interface NoticeCounts {
+  needsYou: number
+  info: number
+  latestAt: string | null
+}
+
+export interface Notice {
+  id: string
+  kind: NoticeKind
+  needsAction: boolean
+  title: string
+  body?: string
+  link?: string
+  cluster?: { id: string; name: string }
+  data?: { expiresAt?: string; outcome?: 'approved' | 'rejected' | 'expired'; resolved?: boolean; [key: string]: unknown }
+  createdAt: string
+  updatedAt: string
+  read: boolean
+  readAt?: string
+}
+
+export interface NoticePage {
+  items: Notice[]
+  nextCursor?: string
+}
+
+/** One row of the bell's preferences; `kind` is a category. */
+export interface NoticePreference {
+  kind: NoticeCategory
+  inApp: boolean
+  locked: boolean
+}
+
+export type NoticeCategory = 'approvals' | 'plans' | 'cluster_contact' | 'insight_critical' | 'billing' | 'agent'
+
 export const api = {
   // --- Auth ---
   getAuthConfig: () =>
@@ -617,6 +668,19 @@ export const api = {
   getAccountPlan: () => fetchJSON<AccountPlan>(`${API_BASE}/account/plan`),
 
   getAccountUsage: () => fetchJSON<AccountUsage>(`${API_BASE}/account/usage`),
+
+  // --- Notifications bell (the caller's own notices) ---
+  // 404 means this install has no bell (no persistence): the web hides it.
+  getNotificationCounts: () => fetchJSON<NoticeCounts>(`${API_BASE}/notifications/unread`),
+  listNotifications: (params: { state?: 'all' | 'unread'; limit?: number; before?: string } = {}) =>
+    fetchJSON<NoticePage>(`${API_BASE}/notifications${buildQuery(params)}`),
+  markNotificationRead: (id: string) =>
+    postJSON<void>(`${API_BASE}/notifications/${encodeURIComponent(id)}/read`, {}),
+  markAllNotificationsRead: () => postJSON<void>(`${API_BASE}/notifications/read-all`, {}),
+  getNotificationPreferences: () =>
+    fetchJSON<{ kinds: NoticePreference[] }>(`${API_BASE}/notifications/preferences`),
+  setNotificationPreferences: (kinds: { kind: NoticeCategory; inApp: boolean }[]) =>
+    putJSON<{ kinds: NoticePreference[] }>(`${API_BASE}/notifications/preferences`, { kinds }),
 
   // Capability registry (#50): what this org is NOT getting right now, and
   // why. 503 on installs without the registry (OSS / no DB) — callers hide.

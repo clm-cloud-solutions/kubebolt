@@ -22,6 +22,7 @@ import { ResourceDetailPage } from '@/components/resources/ResourceDetailPage'
 import { InsightsList } from '@/components/insights/InsightsList'
 import { EpisodeDetailPage } from '@/components/insights/EpisodeDetailPage'
 import { PlanDetailPage } from '@/components/kobiPlans/PlanDetailPage'
+import { AccountSettingsPage } from '@/pages/account/AccountSettingsPage'
 import { PlansListPage } from '@/components/kobiPlans/PlansListPage'
 import { InsightsHubPage } from '@/pages/admin/InsightsHubPage'
 import { ClusterMap } from '@/components/map/ClusterMap'
@@ -163,6 +164,9 @@ export default function App() {
                   when their cluster is down. */}
               <Route path="/plans" element={<PlansListPage />} />
               <Route path="/plans/:id" element={<PlanDetailPage />} />
+              {/* The person's own settings — profile, password, notifications —
+                  tabbed like Administration's hubs. Global: no cluster. */}
+              <Route path="/settings" element={<AccountSettingsPage />} />
               <Route path="/security" element={<SecurityPage group="vulnerability" />} />
               <Route path="/security/configuration" element={<SecurityPage group="configuration" />} />
               <Route path="/security/permissions" element={<SecurityPage group="rbac" />} />

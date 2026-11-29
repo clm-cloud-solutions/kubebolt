@@ -37,6 +37,12 @@ var (
 	runtimeEventsBucket    = []byte("runtime_events") // runtime security events (E2 SEC-E)
 	kobiActionsBucket      = []byte("kobi_actions")   // durable mutation audit trail (Sprint 1)
 	orgSettingsBucket      = []byte("org_settings")   // per-org UI settings blobs (keyed org\x00key)
+	// The personal notifications bell (usernotify.BoltStore), keyed
+	// org\0user\0…: the notices (…id), their dedupe keys (…key → id) and what
+	// each person turned off (…category).
+	userNoticesBucket     = []byte("user_notifications")
+	userNoticeKeysBucket  = []byte("user_notification_keys")
+	userNoticePrefsBucket = []byte("user_notification_prefs")
 	// Insight lifecycle (2.1.0): episodes + their append-only history, the
 	// per-resource silences, the per-user presence anchor of the shift report,
 	// the deterministic operational bursts, and the per-rule policy overrides.
@@ -165,7 +171,7 @@ func NewStore(dataDir string) (*Store, error) {
 
 	// Create buckets (auth + cross-package state like cluster management)
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, bucket := range [][]byte{usersBucket, usernameIdxBucket, refreshTokenBucket, settingsBucket, clustersBucket, clusterDisplayBucket, clusterUIDBucket, findingsBucket, runtimeEventsBucket, copilotSessionsBucket, copilotConvBucket, copilotFeedbackBucket, kobiPlansBucket, kobiPlanVersionsBucket, agentsBucket, insightsBucket, kobiActionsBucket, orgSettingsBucket, insightEpisodesBucket, insightTransitionsBucket, insightMutesBucket, insightMuteKeysBucket, dashboardSeenBucket, operationalEpisodesBucket, rulePoliciesBucket} {
+		for _, bucket := range [][]byte{usersBucket, usernameIdxBucket, refreshTokenBucket, settingsBucket, clustersBucket, clusterDisplayBucket, clusterUIDBucket, findingsBucket, runtimeEventsBucket, copilotSessionsBucket, copilotConvBucket, copilotFeedbackBucket, kobiPlansBucket, kobiPlanVersionsBucket, userNoticesBucket, userNoticeKeysBucket, userNoticePrefsBucket, agentsBucket, insightsBucket, kobiActionsBucket, orgSettingsBucket, insightEpisodesBucket, insightTransitionsBucket, insightMutesBucket, insightMuteKeysBucket, dashboardSeenBucket, operationalEpisodesBucket, rulePoliciesBucket} {
 			if _, err := tx.CreateBucketIfNotExists(bucket); err != nil {
 				return fmt.Errorf("create bucket %s: %w", bucket, err)
 			}
@@ -210,6 +216,13 @@ func CopilotFeedbackBucket() []byte {
 func KobiPlansBucket() []byte { return kobiPlansBucket }
 
 func KobiPlanVersionsBucket() []byte { return kobiPlanVersionsBucket }
+
+// UserNotificationBuckets hold the personal notifications bell
+// (usernotify.BoltStore): the notices, their dedupe keys and each person's
+// preferences.
+func UserNotificationBuckets() (notices, keys, prefs []byte) {
+	return userNoticesBucket, userNoticeKeysBucket, userNoticePrefsBucket
+}
 
 // CopilotSessionsBucket returns the bucket name for copilot usage records.
 func CopilotSessionsBucket() []byte {

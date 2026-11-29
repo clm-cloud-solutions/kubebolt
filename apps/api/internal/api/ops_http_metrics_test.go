@@ -46,6 +46,11 @@ func TestRouteGroup(t *testing.T) {
 		{"GET", "/api/v1/clusters", "clusters"},
 		{"GET", "/api/v1/cluster/overview", "cluster_views"},
 		{"POST", "/api/v1/prom/write", "ingest"},
+		// The bell is a person's own; the alert channels stay administration.
+		{"GET", "/api/v1/notifications/unread", "account"},
+		{"POST", "/api/v1/notifications/{id}/read", "account"},
+		{"PUT", "/api/v1/notifications/preferences", "account"},
+		{"GET", "/api/v1/notifications/config", "admin"},
 		{"GET", "", "unmatched"},
 	}
 	for _, c := range cases {

@@ -275,6 +275,7 @@ func (h *handlers) verifyPlan(ctx context.Context, store copilot.PlanStore, tena
 		return p, errPlanClusterOffline
 	}
 	pricing, _ := h.planPricing(ctx, p.ClusterID)
+	start := planPassStartOf(*p)
 	changed, content := p.Verify(h.planFacts(ctx, conn, *p, now), pricing, now)
 	switch {
 	case content:
@@ -287,6 +288,8 @@ func (h *handlers) verifyPlan(ctx context.Context, store copilot.PlanStore, tena
 	if err != nil {
 		return nil, err
 	}
+	// Stored: now its author hears about a failed check or the verified plan.
+	h.notifyPlanPass(ctx, tenant, start, *p)
 	return store.Get(tenant, id)
 }
 

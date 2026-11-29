@@ -50,7 +50,6 @@ const ROUTE_TITLES: Record<string, string> = {
   '/namespaces':      'Namespaces',
   '/events':          'Events',
   '/rbac':            'RBAC',
-  '/settings':        'Settings',
 
   // Admin — grouped domain hubs
   '/admin/access':    'Access',
@@ -58,6 +57,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/admin/ai':        'AI (Kobi)',
   '/admin/system':    'System',
   '/admin/api-tokens': 'API Tokens',
+  '/settings': 'Account settings',
 
   // Auth
   '/login': 'Sign in',

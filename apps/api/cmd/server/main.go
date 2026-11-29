@@ -47,6 +47,7 @@ import (
 	"github.com/kubebolt/kubebolt/apps/api/internal/opsmetrics"
 	"github.com/kubebolt/kubebolt/apps/api/internal/settings"
 	"github.com/kubebolt/kubebolt/apps/api/internal/updatecheck"
+	"github.com/kubebolt/kubebolt/apps/api/internal/usernotify"
 	"github.com/kubebolt/kubebolt/apps/api/internal/websocket"
 	"k8s.io/client-go/dynamic"
 )
@@ -294,6 +295,12 @@ func main() {
 	// and every earlier one. Nil without persistence. plans-03 hands it to
 	// create_plan; until then only the retention pass reads it.
 	var kobiPlans copilot.PlanStore
+	// userNotify keeps the personal notifications bell: one notice per
+	// person, read by the six /notifications routes and pruned after 30 days.
+	// Nil without persistence: the routes then answer 404 and the web shows
+	// no bell. bellUsers is who the bell can reach (the auth store).
+	var userNotify usernotify.Store
+	var bellUsers userLookup
 	// settingsRuntime backs UI-editable config (spec #09). Nil when auth
 	// is disabled — same gate as the rest of the admin surface, since
 	// persistence requires BoltDB to be open. Constructed inside the
@@ -522,6 +529,20 @@ func main() {
 			api.SetKobiPlanStore(ps)
 			api.ConfigureKobiPlans()
 		}
+		if ns, err := newUserNotifyStore(boltHandle(store)); err != nil {
+			fatal("failed to open notifications store", slog.String("error", err.Error()))
+		} else {
+			userNotify = ns
+			bellUsers = authStore
+			api.SetUserNotifyStore(ns)
+			// A deleted person's notices and preferences go with them.
+			authHandlers.SetUserDeletedHook(func(ctx context.Context, orgID, userID string) {
+				if err := ns.DeleteUser(ctx, orgID, userID); err != nil {
+					slog.Warn("could not delete a deleted user's notifications",
+						slog.String("user_id", userID), slog.String("error", err.Error()))
+				}
+			})
+		}
 
 		// W1 identity-model bootstrap invariant: every install has a default
 		// org (the auto-seeded "default" tenant) AND a default team under it.
@@ -674,6 +695,13 @@ func main() {
 		authHandlers = auth.NewNoOpHandlers()
 	}
 
+	// The personal bell's single entry point. One org and no cluster
+	// ownership here, so a cluster's notices go to every person of the org.
+	// nil without persistence.
+	bellNotifier := newBellNotifier(userNotify, nil, bellUsers, nil)
+	api.SetUserNotifier(bellNotifier)
+	bellCriticals := newBellInsights(bellNotifier)
+
 	// Wire up Slack/Discord/Email notifiers from the env baseline loaded
 	// above. BuildNotifiers + ConfigFromNotifications are shared with the
 	// admin Settings → Notifications PUT handler so boot-time and hot-
@@ -711,16 +739,28 @@ func main() {
 				slog.Duration("cooldown", notifManager.Cooldown()),
 				slog.Bool("includeResolved", notifManager.IncludeResolved()),
 			)
-			manager.SetOnNewInsight(func(clusterContext string, insight models.Insight) {
-				notifManager.Enqueue(clusterContext, insight)
-			})
-			if notifManager.IncludeResolved() {
-				manager.SetOnResolvedInsight(func(clusterContext string, insight models.Insight) {
-					notifManager.EnqueueResolved(clusterContext, insight)
-				})
-			}
 		default:
 			slog.Info("notifications disabled (no channels configured)")
+		}
+		// The channels and the bell share the insight hooks. The bell takes
+		// critical ones only and does not depend on any channel being set up.
+		channels := notifManager.MasterEnabled() && notifManager.Enabled()
+		if channels || bellCriticals != nil {
+			manager.SetOnNewInsight(func(clusterContext string, insight models.Insight) {
+				if channels {
+					notifManager.Enqueue(clusterContext, insight)
+				}
+				bellCriticals.onNewInsight(manager.ClusterDisplayName(insight.TenantID, clusterContext), insight)
+			})
+		}
+		if (channels && notifManager.IncludeResolved()) || bellCriticals != nil {
+			manager.SetOnResolvedInsight(func(clusterContext string, insight models.Insight) {
+				if channels && notifManager.IncludeResolved() {
+					notifManager.EnqueueResolved(clusterContext, insight)
+				}
+				// A critical that resolved updates its notice, if it has one.
+				bellCriticals.onResolvedInsight(manager.ClusterDisplayName(insight.TenantID, clusterContext), insight)
+			})
 		}
 	}
 	// Ensure the email digest flusher (if any) drains on shutdown
@@ -1355,6 +1395,15 @@ func main() {
 		if liveness != nil {
 			go channel.RunLivenessHeartbeat(agentCtx, agentRegistry, liveness, channel.LivenessHeartbeat)
 		}
+		// The bell's cluster contact (lost / back), over the agent records.
+		go newContactDetector(agentStore, userNotify, bellNotifier,
+			func(org, clusterID string) string {
+				ctxName := "agent:" + clusterID
+				if n := manager.ClusterDisplayName(org, ctxName); n != ctxName {
+					return n
+				}
+				return ""
+			}, contactLeader(agentCtx)).run(agentCtx)
 		go func() {
 			ticker := time.NewTicker(1 * time.Hour)
 			defer ticker.Stop()
@@ -1432,6 +1481,7 @@ func main() {
 		conversations: copilotConversations,
 		feedback:      copilotFeedback,
 		plans:         kobiPlans,
+		notifications: userNotify,
 		episodes:      episodePruner,
 		refreshTokens: refreshTokens,
 	}
