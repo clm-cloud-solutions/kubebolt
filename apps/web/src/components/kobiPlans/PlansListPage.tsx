@@ -12,7 +12,7 @@ import { TD, TD_NUM, TR, Th } from '@/components/shared/table/Th'
 import type { KobiPlanSummary, PlanRisk, PlanStatus } from '@/types/kobiPlans'
 import { MINUS, STATUS_BADGE_CLASS, formatPlanMoney, freedParts, planPath, statusWords } from '@/utils/kobiPlans'
 import { ResourceTypeIcon } from '@/utils/resourceIcons'
-import { BetaPill, PlansFeedbackLink } from './PlansBeta'
+import { PreviewPill, PlansFeedbackLink } from './PlansPreview'
 import { BillPathPanel } from './BillPathPanel'
 import { eeConsolidationPlans } from '@/ee/registry'
 
@@ -175,7 +175,7 @@ export function PlansListPage() {
           <div className="flex items-center gap-2">
             <ResourceTypeIcon type="plans" />
             <h1 className="text-lg font-semibold text-kb-text-primary">Plans</h1>
-            <BetaPill />
+            <PreviewPill />
           </div>
           <p className="text-[13px] text-kb-text-secondary">
             Reviewable drafts of changes that Kobi builds from KubeBolt&apos;s engines. Ask Kobi for one in the chat; nothing is applied until you do.

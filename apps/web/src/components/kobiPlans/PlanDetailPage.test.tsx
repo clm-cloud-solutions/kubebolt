@@ -195,8 +195,8 @@ describe('PlanDetailPage', () => {
     }
     expect(screen.queryByRole('button', { name: /Verify now/ })).toBeNull()
     expect(screen.queryByText(/single_pod|provider_managed|helm:kyverno/)).toBeNull()
-    // A beta: the badge and the feedback form.
-    expect(screen.getByText('Beta')).toBeTruthy()
+    // A preview: the badge and the feedback form.
+    expect(screen.getByText('Preview')).toBeTruthy()
     expect(screen.getByText('Tell us how plans work for you').closest('a')?.getAttribute('href')).toBe('https://kubebolt.io/feedback?email=ana%40example.com')
     expect(screen.getByText('Plans').closest('a')?.getAttribute('href')).toBe('/plans')
   })
