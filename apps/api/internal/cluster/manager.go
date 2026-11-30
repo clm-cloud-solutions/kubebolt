@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -343,10 +344,17 @@ func (m *Manager) AgentRegistry() *channel.AgentRegistry {
 }
 
 // DisplayNameForCluster resolves the display name persisted for a cluster
-// UID (its agent:<uid> context), "" when none. Deliberately works for
-// clusters NO LONGER in the fleet: episode history needs to name the dead
-// (the 2026-08-31 find: 131 expired episodes whose clusters can't be selected
-// anywhere, showing as bare UIDs).
+// UID, "" when none.
+//
+// An agent-proxy cluster keeps its name under agent:<uid>, a key derived from
+// the UID, so it deliberately works for clusters NO LONGER in the fleet:
+// episode history needs to name the dead (the 2026-08-31 find: 131 expired
+// episodes whose clusters can't be selected anywhere, showing as bare UIDs).
+//
+// A cluster served by another context has no agent:<uid> row. That is the
+// in-cluster context of a Helm install, or a kubeconfig context. Its name is
+// the one kept under that context, else the context's own name. Before,
+// Plans and Kobi named such a cluster by its UID.
 func (m *Manager) DisplayNameForCluster(ctx context.Context, clusterID string) string {
 	if clusterID == "" {
 		return ""
@@ -357,7 +365,39 @@ func (m *Manager) DisplayNameForCluster(ctx context.Context, clusterID string) s
 	if st == nil {
 		return ""
 	}
-	return st.GetDisplayName(ctx, AgentProxyContextName(clusterID))
+	if name := st.GetDisplayName(ctx, AgentProxyContextName(clusterID)); name != "" {
+		return name
+	}
+	ctxName := directContextOfClusterUID(ctx, st, clusterID)
+	if ctxName == "" {
+		return ""
+	}
+	if name := st.GetDisplayName(ctx, ctxName); name != "" {
+		return name
+	}
+	return ctxName
+}
+
+// directContextOfClusterUID finds the kubeconfig or in-cluster context whose
+// cached kube-system UID is clusterID, "" when none. Agent-proxy contexts are
+// skipped: their name lives under agent:<uid>, already read. Sorted, so a
+// cluster reached through two contexts always gets the same one.
+func directContextOfClusterUID(ctx context.Context, st ClusterStore, clusterID string) string {
+	uids, err := st.AllClusterUIDs(ctx)
+	if err != nil {
+		return ""
+	}
+	var found []string
+	for name, uid := range uids {
+		if uid == clusterID && !strings.HasPrefix(name, AgentProxyContextPrefix) {
+			found = append(found, name)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	sort.Strings(found)
+	return found[0]
 }
 
 // ClusterDisplayName resolves a context's human-friendly display name (e.g.
