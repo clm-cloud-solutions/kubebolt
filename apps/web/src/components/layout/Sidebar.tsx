@@ -36,11 +36,13 @@ import {
   Info,
   Package,
   UserCog,
+  CircleUserRound,
   ChevronRight,
   MessageSquarePlus,
   Boxes,
   House,
   ShieldAlert,
+  ClipboardList,
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useUIConfig } from '@/hooks/useUIConfig'
@@ -200,6 +202,9 @@ const globalSections: NavSection[] = [
       { label: 'Home', path: '/home', icon: <House className="w-4 h-4" /> },
       { label: 'Fleet', path: '/fleet', icon: <Boxes className="w-4 h-4" /> },
       { label: 'Security', path: '/security', icon: <ShieldAlert className="w-4 h-4" /> },
+      // Kobi Plans (Preview): where a plan is found again once its conversation
+      // is closed, until the Kobi Workspace holds them (plans-10).
+      { label: 'Plans', path: '/plans', icon: <ClipboardList className="w-4 h-4" />, badge: 'Preview' },
       ...eePinnedFor('global'),
     ],
   },
@@ -234,6 +239,13 @@ const adminItems = [
   { label: 'System', path: '/admin/system', icon: <SlidersHorizontal className="w-4 h-4" /> },
   // API Tokens — long-lived REST tokens (kbs_/kbk_). Standalone.
   { label: 'API Tokens', path: '/admin/api-tokens', icon: <KeyRound className="w-4 h-4" /> },
+]
+
+// Account — the person's own settings (profile, password, notifications).
+// Every signed-in person sees it, unlike Administration: each tab only touches
+// the caller's account. Global, like the rest of this menu.
+const accountItems: NavItem[] = [
+  { label: 'Account settings', path: '/settings', icon: <CircleUserRound className="w-4 h-4" /> },
 ]
 
 // Every nav group EXCEPT Pinned is collapsible. Pinned is always visible so the
@@ -609,6 +621,37 @@ export function Sidebar({ overview, collapsed: collapsedProp }: SidebarProps) {
                       {isActive && (
                         <div className="absolute left-0 top-1 bottom-1 w-[2px] rounded-full bg-kb-accent" />
                       )}
+                      <span className="shrink-0">{item.icon}</span>
+                      {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </div>
+            )}
+          </div>
+        )}
+
+        {/* Account — everyone's own settings, under the organization's. */}
+        {variant === 'global' && isAuthEnabled && (
+          <div>
+            {renderSectionHeader('Account', true)}
+            {showGroupItems('Account', true) && (
+            <div className="space-y-0.5">
+              {accountItems.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  title={collapsed ? item.label : undefined}
+                  className={({ isActive }) =>
+                    `flex items-center gap-2.5 px-2 py-1.5 rounded-md text-[13px] transition-colors group relative ${
+                      isActive ? 'bg-kb-elevated text-kb-accent' : 'text-kb-text-primary hover:bg-kb-card'
+                    }`
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      {isActive && <div className="absolute left-0 top-1 bottom-1 w-[2px] rounded-full bg-kb-accent" />}
                       <span className="shrink-0">{item.icon}</span>
                       {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
                     </>

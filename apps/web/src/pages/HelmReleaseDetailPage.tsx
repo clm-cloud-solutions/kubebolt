@@ -563,7 +563,7 @@ function ManifestTab({ manifest, releaseNamespace }: { manifest: string; release
 
   return (
     <Section title="Rendered Manifest">
-      <div className={`flex h-[calc(100vh-360px)] min-h-[320px] ${dragging ? 'cursor-col-resize select-none' : ''}`}>
+      <div className={`flex h-[calc(100vh/var(--kzv,1)-360px)] min-h-[320px] ${dragging ? 'cursor-col-resize select-none' : ''}`}>
         {/* ── Left rail: search + kind-grouped resource list ──────── */}
         <div
           style={{ width: railWidth }}

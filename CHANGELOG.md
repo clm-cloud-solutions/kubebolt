@@ -6,6 +6,100 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.0] — 2026-11-30
+
+Kobi Plans reaches its first release as a Preview, with right-sizing plans
+from end to end. Each person gets a notifications bell, and more of KubeBolt
+fits on a laptop screen.
+
+This is a drop-in upgrade over 2.7.4. There is no migration: the new BoltDB
+buckets are created at boot. The chart has no new values, and the agent stays
+at 1.4.11.
+
+### Added
+
+- **Kobi Plans (Preview): right-sizing plans.** Kobi drafts a plan, a set of
+  changes that comes from a deterministic engine. A person reviews it,
+  exports it, applies it, and KubeBolt verifies it. It lives at `/plans`, in
+  the chat's plan card, and under Plans in the sidebar.
+  - A plan sets requests and limits per container from the P95 of the last
+    7 days.
+  - It says what it leaves out and why: what the cloud provider or an
+    operator manages, an HPA's target, a workload with too little history, a
+    workload already in another live plan.
+  - It rates each step's risk, for example a StatefulSet, a fail-closed
+    admission webhook, or leaving the Guaranteed QoS class.
+  - Each change is exported where its owner keeps it (kubectl, a Helm values
+    file, or words for Argo CD and Flux), and the export includes its
+    rollback.
+  - A person can set their own values for a step, within the range the
+    engine allows.
+  - A step applied outside KubeBolt is found applied. A day after it is
+    applied it is checked: the rollout finished, there were no OOM kills and
+    no restarts, and the P95 stays under 80 % of the limit. A week later its
+    impact is measured against the baseline taken at export.
+
+  What a plan frees is capacity at list prices, never savings: the bill falls
+  only when nodes or disks go. Money is in OpenCost's currency.
+  Consolidation plans, node-shape plans and the bill's path come with
+  KubeBolt Cloud and Enterprise.
+
+  This is its first release, with no use behind it yet, so it is marked
+  Preview. It moves to Beta when it has sustained use and a settled shape.
+  Cost stays Beta.
+- **A notifications bell for each person**, in the topbar on every page. It
+  holds:
+  - a Kobi Plan whose check failed, or that verified;
+  - a cluster that lost contact for 5 minutes, and when it is back;
+  - a critical insight. Past five within a minute, the rest of the run is
+    one notice that counts them, and a notice reads «Resolved» once its
+    insight resolves.
+
+  Each person turns these on and off in Account settings › Notifications.
+  The bell lives only in the app: it sends no email, and the notification
+  channels (Slack, Discord, email) keep working as before. The count is
+  polled every 30 s. A notice is kept 30 days after its last change
+  (`KUBEBOLT_NOTIFICATIONS_RETENTION_HORIZON`).
+- **Account settings** (`/settings`, in the sidebar's Account group and the
+  avatar menu) has three tabs:
+  - Profile;
+  - Security, the password change;
+  - Notifications, with the bell's categories.
+- **Nodes and Clusters can be read as a table**, as Fleet already could. A
+  toggle switches between grid and table and is remembered per page. The
+  Clusters table shows every cluster's nodes and pods and has the same
+  actions as the cards.
+- **More fits on a laptop screen.** The density button beside the theme
+  switch has three settings:
+  - **Auto** scales the whole app down on windows smaller than
+    1680 × 1050, as the browser's own zoom would, to as little as 85 %;
+  - **Comfortable** always keeps full size;
+  - **Compact** is always at 85 %.
+
+  Text never goes below 11 px. The first time Auto scales a browser's view
+  down, a notice says so and offers «Show full size». Scaling needs Chromium
+  128+ or Firefox 126+; Safari stays at full size.
+
+### Fixed
+
+- **The Cost tab prices disks by their size and no longer adds network prices
+  up as cost.** OpenCost's `pv_hourly_cost` and egress prices are prices per
+  GiB, not costs.
+  - A disk was shown at the price of one GiB. It is now price × size: one
+    install showed $0.20/mo for disks that cost $3.88/mo.
+  - The four egress prices were added to the load balancers' cost, a phantom
+    of about $135/mo on kind. Egress needs the bytes each pod sends, which
+    KubeBolt does not collect, so egress is no longer shown.
+  - Load balancers and the provider's management fee are listed on their
+    own.
+  - The run-rate card says that OpenCost prices at list prices, without
+    Savings Plans, reservations or committed use discounts.
+- **The insights engine fires its notification hooks after it releases its
+  lock** (finding #108). Before, a slow hook held every evaluation and every
+  reader of the engine. In the Enterprise edition, a hook that reads the
+  cluster manager could wedge the API. This edition's hook never read the
+  manager, but the engine is the same in both, and now so is the fix.
+
 ## [2.7.4] — 2026-11-25
 
 VictoriaMetrics and vmagent move to v1.157.0, built on a Go that fixes

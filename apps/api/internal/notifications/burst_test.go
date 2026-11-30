@@ -258,6 +258,10 @@ func TestBurst_AClusterThatNeverSettlesGetsAPartialSummaryEveryMaxWait(t *testin
 	for ; i < 5; i++ {
 		m.Enqueue("acme-dev", insightN(i, "warning"))
 	}
+	// The first 4 go out alone, each on its own goroutine. Wait for them here:
+	// the clock below runs 6 minutes in an instant, so the count after the
+	// partial summary would otherwise race the fourth delivery.
+	eventually(t, "the first 4 sent alone", func() bool { s, _ := slack.counts(); return s == 4 })
 	// One more every 20 s (never quiet for 30 s) for 6 minutes.
 	for step := 0; step < 18; step++ {
 		clk.Advance(20 * time.Second)

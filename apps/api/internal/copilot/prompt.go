@@ -108,12 +108,8 @@ func BuildSessionContext(clusterName, clusterDisplayName, currentPath string, no
 	} else if display := ClusterLabel(clusterDisplayName); display != "" && display != clusterName && clusterDisplayName != clusterName {
 		clusterName = display + " (" + clusterName + ")"
 	}
-	if currentPath == "" {
-		currentPath = "/"
-	}
-
-	return fmt.Sprintf("# Session context\ncluster: %s\ncurrent_view: %s\n\n%s",
-		clusterName, currentPath, nowBlock(now, clientTZ))
+	return fmt.Sprintf("# Session context\ncluster: %s\n%s\n\n%s",
+		clusterName, viewLine(currentPath), nowBlock(now, clientTZ))
 }
 
 // BuildTurnContext is the block before every operator message after the
@@ -123,10 +119,30 @@ func BuildSessionContext(clusterName, clusterDisplayName, currentPath string, no
 // latest one is the present and the earlier ones keep the bytes they were
 // sent with.
 func BuildTurnContext(currentPath string, sent time.Time, clientTZ string) string {
+	return fmt.Sprintf("# Session context\n%s\n\n%s", viewLine(currentPath), nowBlock(sent, clientTZ))
+}
+
+// viewLine is the current_view line. A Kobi Plan's page also says how to read
+// the plan: it is not a Kubernetes resource, and a model that is not told
+// never guesses get_resource_detail's plans type (2026-11-29: asked to review
+// a plan the person had just edited, Kobi answered from memory). Only on
+// those pages, so no other turn pays for it.
+func viewLine(currentPath string) string {
 	if currentPath == "" {
 		currentPath = "/"
 	}
-	return fmt.Sprintf("# Session context\ncurrent_view: %s\n\n%s", currentPath, nowBlock(sent, clientTZ))
+	line := "current_view: " + currentPath
+	if p, _, _ := strings.Cut(currentPath, "?"); p == "/plans" {
+		return line + " (the Kobi Plans list: list_resources, type plans)"
+	}
+	id, ok := strings.CutPrefix(currentPath, "/plans/")
+	if i := strings.IndexAny(id, "?#"); i >= 0 {
+		id = id[:i]
+	}
+	if ok && id != "" && !strings.Contains(id, "/") {
+		line += " (a Kobi Plan's page: read the plan with get_resource_detail, type plans, namespace _, name " + id + "; never quote the id)"
+	}
+	return line
 }
 
 // nowBlock is the "# Now" block for now in the client's timezone (an IANA

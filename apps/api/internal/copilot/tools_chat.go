@@ -6,9 +6,34 @@ package copilot
 // at the call; Autopilot's agents read the full text, which has none of that
 // around it. A key here must name a tool in ToolDefinitions (tested).
 var chatDescriptions = map[string]string{
+	// The rules, insufficientHistory and lowConfidence ride in the output, with
+	// what to say about each.
+	"get_right_sizing": "Get right-sizing recommendations, the engine and numbers of the Capacity and Cost " +
+		"screens: near-limit, over-provisioned and no-specs workloads from the 7-day P95 against requests and " +
+		"limits, with suggested values and the reclaimable total. To act on them: create_plan.",
+
+	// The catalogue's text without the sentence its container argument already
+	// says (a multi-container pod without one answers with the list).
+	"get_pod_logs": "Get logs from a pod container. Classify user intent: if the user wants to " +
+		"read/view logs verbatim, omit 'grep'. If the user wants to investigate or diagnose a " +
+		"problem, failure, or integration issue, pass 'grep' with domain-relevant keywords " +
+		"(see system prompt for decision logic). Use 'since' for relative time windows " +
+		"('15m', '1h'); use 'sinceTime' + 'endTime' (RFC3339) for absolute windows around past " +
+		"incidents. Use 'previous=true' to read logs from the prior container instance after a " +
+		"crash/restart — this is the ONLY way to see what happened before the pod recycled. " +
+		"Results capped at 500 lines / 48KB, newest preserved; response includes a 'truncated' " +
+		"flag when cut. " +
+		"MULTI-CONTAINER PODS: use your judgment on the container names to pick the right " +
+		"one: skip init-style helpers (`certificates`, `configure`, `dependencies`, `wait-for-x`); " +
+		"prefer the app container (often matches the deployment name like `webservice`, `api`, " +
+		"or the pod-name root); pick a sidecar (`istio-proxy`, `linkerd-proxy`, `vault-agent`, " +
+		"`fluentbit`) ONLY when the user's question is about that specific concern (traffic " +
+		"policy, secret refresh, log shipping). Picking right on the first try saves a 20-50KB " +
+		"round-trip vs hunting through multiple containers' logs.",
+
 	"get_resource_describe": "Get kubectl describe output: events, conditions, detailed status and related " +
 		"resources, for any workload, networking, config, storage, cluster, RBAC or policy/quota type. Best " +
-		"for scheduling, pending pods, quota, policy denials and conditions.",
+		"for scheduling, pending pods, quota and policy denials.",
 
 	"get_external_connections": "List the endpoints OUTSIDE the cluster that workloads talk to — managed " +
 		"databases, caches, queues, load balancers, cloud APIs — from observed flows, each classified: " +
@@ -33,8 +58,7 @@ var chatDescriptions = map[string]string{
 
 	"get_insight_episodes": "Get the HISTORY of insights: episodes resolved, expired or still firing, how " +
 		"they ended and how often they came back — has this happened before, is it flapping, what happened " +
-		"on a cluster that is down. It reads stored history; cluster=\"all\" reaches clusters no longer in " +
-		"the selector.",
+		"on a cluster that is down. cluster=\"all\" reaches clusters no longer in the selector.",
 
 	"get_insight_episode": "Get ONE insight episode in full: its timeline (opened, severity changes, " +
 		"silences, and who did each), the evidence the rule recorded, and its recurrence. The id comes from " +

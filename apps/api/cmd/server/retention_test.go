@@ -226,3 +226,59 @@ func withMultiTenantMain(t *testing.T) {
 	auth.MultiTenantEnabled = true
 	t.Cleanup(func() { auth.MultiTenantEnabled = prev })
 }
+
+// Kobi Plans keep their own horizon (P13): 90 days by default, moved by the
+// env var, and an unparseable value keeps the default.
+func TestRetentionPass_KobiPlansFollowTheirOwnHorizon(t *testing.T) {
+	t.Setenv("KUBEBOLT_KOBI_PLANS_RETENTION_HORIZON", "")
+	plans := newFakePruner()
+	run := func() {
+		runRetentionPass(retentionDeps{tenants: &fakeOrgs{orgs: []auth.Tenant{{ID: "org"}}}, plans: plans}, passNow)
+	}
+
+	run()
+	if got := daysBefore(t, passNow, plans.cutoffs["org"]); got != 90 {
+		t.Errorf("plans cutoff = %v days back, want the 90-day default", got)
+	}
+
+	t.Setenv("KUBEBOLT_KOBI_PLANS_RETENTION_HORIZON", "720h")
+	run()
+	if got := daysBefore(t, passNow, plans.cutoffs["org"]); got != 30 {
+		t.Errorf("with the env var at 720h, cutoff = %v days back, want 30", got)
+	}
+
+	t.Setenv("KUBEBOLT_KOBI_PLANS_RETENTION_HORIZON", "nonsense")
+	if kobiPlansRetentionHorizon() != 90*24*time.Hour {
+		t.Error("an unparseable horizon must keep the default, never disable retention")
+	}
+}
+
+// The bell keeps its own 30-day horizon, and the default org is pruned under
+// its name too: that is the key the bell's requests resolve
+// (auth.ContextTenantID).
+func TestRetentionPass_NotificationsFollowTheirOwnHorizon(t *testing.T) {
+	bell := newFakePruner()
+	run := func(orgs ...auth.Tenant) {
+		runRetentionPass(retentionDeps{tenants: &fakeOrgs{orgs: orgs}, notifications: bell}, passNow)
+	}
+
+	run(auth.Tenant{ID: "org-free"})
+	if got := daysBefore(t, passNow, bell.cutoffs["org-free"]); got != 30 {
+		t.Errorf("notifications cutoff = %v days back, want the 30-day default", got)
+	}
+
+	run(auth.Tenant{ID: "a1b2c3", Name: auth.DefaultTenantName})
+	if _, ok := bell.cutoffs[copilot.DefaultConversationTenant]; !ok {
+		t.Error("a single-org install was not pruned under the default org's name")
+	}
+
+	t.Setenv("KUBEBOLT_NOTIFICATIONS_RETENTION_HORIZON", "168h")
+	run(auth.Tenant{ID: "org-free"})
+	if got := daysBefore(t, passNow, bell.cutoffs["org-free"]); got != 7 {
+		t.Errorf("with the env var at 168h, cutoff = %v days back, want 7", got)
+	}
+	t.Setenv("KUBEBOLT_NOTIFICATIONS_RETENTION_HORIZON", "-1h")
+	if notificationsRetentionHorizon() != 30*24*time.Hour {
+		t.Error("a non-positive horizon must keep the default, never disable retention")
+	}
+}

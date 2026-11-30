@@ -37,6 +37,12 @@ type Handlers struct {
 	tenants       TenantStore
 	defaultOrgID  string
 	defaultTeamID string
+
+	// onUserDeleted, when set, runs after a user is deleted, with the org the
+	// deleting request resolved. Wired from main.go to drop the person's
+	// notifications bell; a plain callback because auth imports none of its
+	// consumers.
+	onUserDeleted func(ctx context.Context, orgID, userID string)
 }
 
 // SetOrgTeamContext wires the default org + team so the auth handlers can keep
@@ -55,6 +61,12 @@ func (h *Handlers) SetOrgTeamContext(teams TeamStore, tenants TenantStore, defau
 // kbs_/kbk_ bearer tokens. Optional; call once at boot from main.go.
 func (h *Handlers) SetAPITokenStore(s APITokenStorer) {
 	h.apiTokens = s
+}
+
+// SetUserDeletedHook wires the callback DeleteUser runs after removing a
+// user. Optional; call once at boot from main.go.
+func (h *Handlers) SetUserDeletedHook(fn func(ctx context.Context, orgID, userID string)) {
+	h.onUserDeleted = fn
 }
 
 // SetAPITokenClusterCheck wires the validation of an API key's cluster list.
@@ -745,4 +757,22 @@ func respondJSON(w http.ResponseWriter, status int, data interface{}) {
 
 func respondError(w http.ResponseWriter, status int, msg string) {
 	respondJSON(w, status, map[string]string{"error": msg})
+}
+
+// UserDisplayName is the name a person chose to be shown by, else their
+// username; empty when the id is unknown or no store is wired. For screens
+// that say who did something (a plan's author): read at display time, so a
+// renamed person shows their name of today.
+func (h *Handlers) UserDisplayName(ctx context.Context, id string) string {
+	if h == nil || h.store == nil || id == "" {
+		return ""
+	}
+	u, err := h.store.GetUser(ctx, id)
+	if err != nil || u == nil {
+		return ""
+	}
+	if n := strings.TrimSpace(u.Name); n != "" {
+		return n
+	}
+	return u.Username
 }

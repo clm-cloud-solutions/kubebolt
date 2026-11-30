@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { localRect } from '@/utils/zoom'
 
 // useElementWidth reports an element's rendered width and follows it.
 //
@@ -16,7 +17,7 @@ export function useElementWidth<T extends HTMLElement>() {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    setWidth(el.getBoundingClientRect().width)
+    setWidth(localRect(el).width)
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width
       if (w !== undefined) setWidth(w)

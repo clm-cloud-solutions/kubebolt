@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { localRect, viewportWidth, viewportHeight } from '@/utils/zoom'
 
 // Visual styling shared by the dashboard's tooltips. Matches the
 // MetricChart Recharts tooltip, the cluster-map traffic tooltip, and
@@ -144,24 +145,26 @@ export function HoverTooltip({
   function handleEnter() {
     const node = triggerRef.current
     if (!node) return
-    const rect = node.getBoundingClientRect()
-    const spaceBelow = window.innerHeight - rect.bottom
+    const rect = localRect(node)
+    const spaceBelow = viewportHeight() - rect.bottom
     const anchor = {
       // Horizontal: left-to-left normally; right-to-right when the panel
       // could overflow the viewport's right edge.
-      alignRight: rect.left + maxWidth + 8 > window.innerWidth,
+      alignRight: rect.left + maxWidth + 8 > viewportWidth(),
       x: rect.left,
-      rightX: Math.max(8, window.innerWidth - rect.right),
+      rightX: Math.max(8, viewportWidth() - rect.right),
     }
     if (spaceBelow < FLIP_THRESHOLD_PX) {
       // Anchor the tooltip's BOTTOM edge `offset` px above the
       // trigger's top edge. CSS `bottom` measures from the viewport
-      // bottom, so 100vh - rect.top + offset puts the tooltip's
-      // bottom edge `offset` px above rect.top.
+      // bottom, so the window's height - rect.top + offset puts the
+      // tooltip's bottom edge `offset` px above rect.top.
       setPos({
         ...anchor,
         kind: 'above',
-        bottom: `calc(100vh - ${rect.top - offset}px)`,
+        // In local pixels, not 100vh: under the density zoom, Chromium scales
+        // viewport units too (utils/zoom.ts).
+        bottom: `${viewportHeight() - rect.top + offset}px`,
       })
     } else {
       setPos({

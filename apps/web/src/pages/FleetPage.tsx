@@ -14,6 +14,8 @@ import { FleetKpis } from '@/components/fleet/FleetKpis'
 import { KPI_COLOR, Sparkline } from '@/components/shared/kpi/MiniCharts'
 import { AddClusterButton } from '@/components/admin/AddClusterButton'
 import { CloudProviderIcon, providerLabel } from '@/components/shared/CloudProviderIcon'
+import { ViewToggle, useStoredView } from '@/components/shared/ViewToggle'
+import { TD, TD_NUM, TR, Th } from '@/components/shared/table/Th'
 import {
   clusterVerdict,
   healthLabel,
@@ -47,18 +49,9 @@ import type { ClusterInfo } from '@/types/kubernetes'
 //     and Fleet deliberately renders without connecting. Showing environment +
 //     mode instead, which we do know for every cluster.
 
-type FleetView = 'grid' | 'table'
 // Narrowest a cluster card can be before its four figures crowd each other.
 const CARD_MIN_WIDTH = 360
 const VIEW_KEY = 'kb-fleet-view'
-
-function readView(): FleetView {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'grid'
-  } catch {
-    return 'grid'
-  }
-}
 
 function timeAgo(iso?: string | null): string {
   if (!iso) return '—'
@@ -72,28 +65,6 @@ function timeAgo(iso?: string | null): string {
 function money(v: number | null): string {
   if (v === null) return '—'
   return `$${Math.round(v).toLocaleString()}`
-}
-
-// Cabecera de columna. Existe para que las nueve celdas de <thead> no repitan
-// la misma cadena de clases, que es como una de ellas acaba desalineada.
-function Th({
-  children,
-  right,
-  className = '',
-}: {
-  children: React.ReactNode
-  right?: boolean
-  className?: string
-}) {
-  return (
-    <th
-      className={`px-3 py-2.5 text-[10px] font-mono font-medium uppercase tracking-[0.08em] text-kb-text-secondary ${
-        right ? 'text-right' : ''
-      } ${className}`}
-    >
-      {children}
-    </th>
-  )
 }
 
 function count(v: number | null): string {
@@ -373,7 +344,7 @@ export function FleetPage() {
   const { hasRole } = useAuth()
   // Mismo criterio que ClustersPage: dar de alta es de admin de org.
   const canManage = hasRole('admin')
-  const [view, setView] = useState<FleetView>(readView)
+  const [view, chooseView] = useStoredView(VIEW_KEY)
 
   const {
     data: allClusters = [],
@@ -458,14 +429,6 @@ export function FleetPage() {
     return parseClusterDisplayName(a).localeCompare(parseClusterDisplayName(b))
   })
 
-  function chooseView(next: FleetView) {
-    setView(next)
-    try {
-      localStorage.setItem(VIEW_KEY, next)
-    } catch {
-      // Private mode / quota — the choice just won't survive a reload.
-    }
-  }
 
   // Opening a cluster is a DESCENT from the account/fleet altitude into one
   // cluster, so it must feel like every other switch in the app. Carries the
@@ -514,28 +477,7 @@ export function FleetPage() {
             {clusters.length} total
           </span>
           <div className="ml-auto flex items-center gap-3">
-            <div
-              className="flex items-center gap-0.5 rounded-md border border-kb-border bg-kb-card p-0.5"
-              role="tablist"
-              aria-label="Fleet view"
-            >
-              {(['grid', 'table'] as FleetView[]).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  role="tab"
-                  aria-selected={view === v}
-                  onClick={() => chooseView(v)}
-                  className={`px-2.5 py-1 text-[10px] font-mono uppercase tracking-[0.06em] rounded transition-colors ${
-                    view === v
-                      ? 'bg-kb-accent-light text-kb-accent font-semibold'
-                      : 'text-kb-text-secondary hover:bg-kb-elevated hover:text-kb-text-primary'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
+            <ViewToggle value={view} onChange={chooseView} label="Fleet view" />
             <DataFreshnessIndicator dataUpdatedAt={dataUpdatedAt} isFetching={isFetching} />
             {/* El alta REAL, no un enlace a la pantalla que la tiene.
                 Mandaba a `/clusters`, que tras el split es de ámbito de
@@ -640,7 +582,7 @@ export function FleetPage() {
                     <tr
                       key={c.context}
                       onClick={() => switchMutation.mutate(c.context)}
-                      className="border-b border-kb-border last:border-0 hover:bg-kb-card-hover cursor-pointer transition-colors"
+                      className={TR}
                     >
                       <td className="px-3 py-2.5">
                         <div className="text-xs text-kb-text-primary">{parseClusterDisplayName(c)}</div>
@@ -653,7 +595,7 @@ export function FleetPage() {
                       {/* Proveedor · región · versión. El icono identifica antes
                           que el texto al recorrer la columna. */}
                       <td className="px-3 py-2.5 hidden lg:table-cell">
-                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-kb-text-secondary">
+                        <div className="flex items-center gap-1.5 text-xs font-mono text-kb-text-secondary">
                           {c.cloudProvider && (
                             <CloudProviderIcon provider={c.cloudProvider} className="w-3 h-3 shrink-0" />
                           )}
@@ -675,7 +617,7 @@ export function FleetPage() {
                         </span>
                       </td>
 
-                      <td className="px-3 py-2.5 text-[10px] font-mono tabular-nums text-right">
+                      <td className={TD_NUM}>
                         {sev ? (
                           <>
                             <span className="text-kb-text-secondary">{totalFindings}</span>
@@ -688,10 +630,10 @@ export function FleetPage() {
                         )}
                       </td>
 
-                      <td className="px-3 py-2.5 text-[10px] font-mono tabular-nums text-right text-kb-text-secondary">
+                      <td className={`${TD_NUM} text-kb-text-secondary`}>
                         {count(r?.pods ?? null)}
                       </td>
-                      <td className="px-3 py-2.5 text-[10px] font-mono tabular-nums text-right text-kb-text-secondary">
+                      <td className={`${TD_NUM} text-kb-text-secondary`}>
                         {count(r?.nodes ?? null)}
                       </td>
 
@@ -700,7 +642,7 @@ export function FleetPage() {
                           repeating "needs OpenCost" on every row would be noise
                           where the card shows it once. */}
                       <td
-                        className="px-3 py-2.5 text-[10px] font-mono tabular-nums text-right text-kb-text-secondary"
+                        className={`${TD_NUM} text-kb-text-secondary`}
                         title={r?.costMonthly == null ? 'Needs the OpenCost integration' : undefined}
                       >
                         {money(r?.costMonthly ?? null)}
@@ -719,7 +661,7 @@ export function FleetPage() {
                       {/* El estado del ENLACE. Un cluster puede estar sano y con
                           el agente ausente, o reportando y enfermo: son dos
                           hechos y la fila tiene que poder decir los dos. */}
-                      <td className="px-3 py-2.5 text-[10px] font-mono">
+                      <td className={TD}>
                         {c.agentConnected ? (
                           <span className="text-status-ok">live · {timeAgo(c.lastSeen)}</span>
                         ) : (

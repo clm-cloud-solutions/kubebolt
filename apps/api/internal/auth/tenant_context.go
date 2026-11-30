@@ -82,6 +82,19 @@ func TenantIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+// RequestTenantKey is the tenant key a request of the org whose id is
+// tenantID resolves to (ContextTenantID). With multi-tenancy that is the id
+// itself. On a single-org install every request resolves DefaultTenantName,
+// while records written off a request (the insight engine, the agent
+// registry) carry the org's generated id; anything such a writer stores for a
+// request to read back is keyed through this, or the request never finds it.
+func RequestTenantKey(tenantID string) string {
+	if !MultiTenantEnabled || tenantID == "" {
+		return DefaultTenantName
+	}
+	return tenantID
+}
+
 // ContextTenantID returns the tenant ID resolved for the request. It reads
 // the value stamped by ResolveTenant; if that middleware did not run (e.g.
 // an unauthenticated/public route), it derives the tenant from the JWT

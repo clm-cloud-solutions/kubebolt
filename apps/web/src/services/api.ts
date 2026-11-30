@@ -16,6 +16,7 @@ import type {
 } from '@/types/kubernetes'
 import type { AuthConfig, AuthUser, LoginResponse, RefreshResponse, Team, TeamMember } from '@/types/auth'
 import type { ConversationSummary, ConversationDetail, CopilotFeedback, CopilotFeedbackRating, CopilotFeedbackReason } from '@/services/copilot/types'
+import type { KobiPlanSummary, KobiPlanView, PlanBillPath, PlanExportFormat, PlanExportResponse, PlanSetResources, PlanStatus } from '@/types/kobiPlans'
 
 // API origin — empty string keeps every call same-origin (the nginx-proxied
 // self-hosted / Docker deploy, unchanged). Set VITE_API_URL at build time to
@@ -584,6 +585,57 @@ export interface BlockedOperationsView {
   available: { id: string; name: string }[]
 }
 
+// The personal notifications bell (/notifications/*): the caller's own
+// notices. Lives only inside the app.
+export type NoticeKind =
+  | 'approval_waiting'
+  | 'approval_resolved'
+  | 'plan_check_failed'
+  | 'plan_verified'
+  | 'cluster_lost'
+  | 'cluster_back'
+  | 'insight_critical'
+  | 'credits_80'
+  | 'credits_100'
+  | 'payment_failed'
+  | 'agent_outdated'
+
+/** GET /notifications/unread — what the bell polls every 30 s. */
+export interface NoticeCounts {
+  needsYou: number
+  info: number
+  latestAt: string | null
+}
+
+export interface Notice {
+  id: string
+  kind: NoticeKind
+  needsAction: boolean
+  title: string
+  body?: string
+  link?: string
+  cluster?: { id: string; name: string }
+  data?: { expiresAt?: string; outcome?: 'approved' | 'rejected' | 'expired'; resolved?: boolean; [key: string]: unknown }
+  createdAt: string
+  updatedAt: string
+  read: boolean
+  readAt?: string
+}
+
+export interface NoticePage {
+  items: Notice[]
+  nextCursor?: string
+}
+
+/** One row of the bell's preferences; `kind` is a category. */
+export interface NoticePreference {
+  kind: NoticeCategory
+  inApp: boolean
+  locked: boolean
+}
+
+export type NoticeCategory = 'approvals' | 'plans' | 'cluster_contact' | 'insight_critical' | 'billing' | 'agent'
+
 export const api = {
   // --- Auth ---
   getAuthConfig: () =>
@@ -616,6 +668,19 @@ export const api = {
   getAccountPlan: () => fetchJSON<AccountPlan>(`${API_BASE}/account/plan`),
 
   getAccountUsage: () => fetchJSON<AccountUsage>(`${API_BASE}/account/usage`),
+
+  // --- Notifications bell (the caller's own notices) ---
+  // 404 means this install has no bell (no persistence): the web hides it.
+  getNotificationCounts: () => fetchJSON<NoticeCounts>(`${API_BASE}/notifications/unread`),
+  listNotifications: (params: { state?: 'all' | 'unread'; limit?: number; before?: string } = {}) =>
+    fetchJSON<NoticePage>(`${API_BASE}/notifications${buildQuery(params)}`),
+  markNotificationRead: (id: string) =>
+    postJSON<void>(`${API_BASE}/notifications/${encodeURIComponent(id)}/read`, {}),
+  markAllNotificationsRead: () => postJSON<void>(`${API_BASE}/notifications/read-all`, {}),
+  getNotificationPreferences: () =>
+    fetchJSON<{ kinds: NoticePreference[] }>(`${API_BASE}/notifications/preferences`),
+  setNotificationPreferences: (kinds: { kind: NoticeCategory; inApp: boolean }[]) =>
+    putJSON<{ kinds: NoticePreference[] }>(`${API_BASE}/notifications/preferences`, { kinds }),
 
   // Capability registry (#50): what this org is NOT getting right now, and
   // why. 503 on installs without the registry (OSS / no DB) — callers hide.
@@ -1193,6 +1258,40 @@ export const api = {
     }>(`${API_BASE}/findings/${encodeURIComponent(fingerprint)}${qs}`)
   },
 
+  // Kobi Plans (plans-04): one plan, as the chat's card and /plans/:id read
+  // it. A plan of a cluster the caller may not read is a 404.
+  getPlan: (id: string) => fetchJSON<KobiPlanView>(`${API_BASE}/plans/${encodeURIComponent(id)}`),
+  // The export's text, for the screen: changes nothing.
+  previewPlanExport: (id: string, format: PlanExportFormat) =>
+    fetchJSON<PlanExportResponse>(`${API_BASE}/plans/${encodeURIComponent(id)}/export?format=${format}`),
+  // Someone took the text (Copy or Download): recorded, the plan becomes
+  // exported and, the first time, its baseline is measured. Editor+.
+  exportPlan: (id: string, format: PlanExportFormat) =>
+    postJSON<PlanExportResponse>(`${API_BASE}/plans/${encodeURIComponent(id)}/export`, { format }),
+  // A person's values for a pending step (plans-06): a new version, or a
+  // 422 that says why the value was refused. Editor+.
+  reviseStep: (id: string, stepId: string, body: PlanSetResources) =>
+    putJSON<KobiPlanView>(`${API_BASE}/plans/${encodeURIComponent(id)}/steps/${encodeURIComponent(stepId)}`, body),
+  // Verify now (plans-07): the hourly sweep's checks, for one plan; 503 when
+  // its cluster is not connected. Editor+.
+  verifyPlan: (id: string) => postJSON<KobiPlanView>(`${API_BASE}/plans/${encodeURIComponent(id)}/verify`, {}),
+  // Ends a live plan (plans-06): nothing changes in the cluster. Editor+.
+  discardPlan: (id: string) => postJSON<KobiPlanView>(`${API_BASE}/plans/${encodeURIComponent(id)}/discard`, {}),
+
+  // The bill's path (plans-16): one cluster's bill and what its live plans
+  // do to it; without a cluster, the fleet's.
+  getPlanBillPath: (clusterId?: string) =>
+    fetchJSON<PlanBillPath>(`${API_BASE}/plans/bill-path${clusterId ? `?cluster=${encodeURIComponent(clusterId)}` : ''}`),
+
+  listPlans: (opts?: { cluster?: string; status?: PlanStatus[]; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (opts?.cluster) qs.set('cluster', opts.cluster)
+    if (opts?.status?.length) qs.set('status', opts.status.join(','))
+    if (opts?.limit) qs.set('limit', String(opts.limit))
+    const q = qs.toString()
+    return fetchJSON<{ plans: KobiPlanSummary[] }>(`${API_BASE}/plans${q ? `?${q}` : ''}`)
+  },
+
   // Runtime security events (E2 SEC-E, Falco): org-scoped, newest first.
   // `since` takes a Go duration ("24h") or RFC3339; `limit` is capped at 500
   // server-side — Falco can emit thousands of hits a day per cluster.
@@ -1359,6 +1458,8 @@ export const api = {
       fromResources: ContainerResourcePair[]
       toResources: ContainerResourcePair[]
       resource: ResourceItem | null
+      // Plan steps this change applied (plans-15).
+      planSteps?: { plan: string; step: number; asProposed: boolean }[]
     }>(
       `${API_BASE}/resources/${type}/${namespace}/${name}/set-resources`,
       { containers },

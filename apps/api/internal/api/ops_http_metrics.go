@@ -44,6 +44,18 @@ func isStreamPath(path string) bool {
 // routeGroup folds a matched route into one of ~25 groups. A route nobody
 // classified lands in "other" (TestRouteGroups_EveryRouteIsClassified fails on
 // it); a request no route matched is "unmatched".
+// isPersonalNotificationRoute answers the bell's routes: a person's own
+// notices, polled every 30 s, so "account" — not the org's alert-channel
+// administration that shares the /notifications prefix.
+func isPersonalNotificationRoute(p string) bool {
+	switch p {
+	case "/notifications", "/notifications/unread", "/notifications/read-all",
+		"/notifications/{id}/read", "/notifications/preferences":
+		return true
+	}
+	return false
+}
+
 func routeGroup(method, pattern string) string {
 	if pattern == "" {
 		return "unmatched"
@@ -75,7 +87,7 @@ func routeGroup(method, pattern string) string {
 		return "actions"
 	case p == "/copilot/chat":
 		return "copilot_chat"
-	case has("/copilot", "/admin/copilot"):
+	case has("/copilot", "/admin/copilot", "/plans"): // Kobi Plans are Kobi's
 		return "copilot"
 	case has("/mcp"):
 		return "mcp"
@@ -100,7 +112,7 @@ func routeGroup(method, pattern string) string {
 		return "cluster_views"
 	case has("/auth"):
 		return "auth"
-	case has("/account", "/billing"):
+	case has("/account", "/billing"), isPersonalNotificationRoute(p):
 		return "account"
 	case has("/admin", "/users", "/teams", "/orgs", "/integrations", "/notifications"):
 		return "admin"

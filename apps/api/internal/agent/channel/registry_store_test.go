@@ -374,3 +374,35 @@ func TestRegistry_SetStoreNil(t *testing.T) {
 		t.Errorf("a's record marked disconnected — should be untouched after SetStore(nil)")
 	}
 }
+
+// connStore records which disconnect path the registry took.
+type connStore struct {
+	*MemoryAgentStore
+	plain       int
+	connections []time.Time
+}
+
+func (c *connStore) MarkDisconnected(clusterID, agentID string, at time.Time) error {
+	c.plain++
+	return c.MemoryAgentStore.MarkDisconnected(clusterID, agentID, at)
+}
+
+func (c *connStore) MarkConnectionDisconnected(_, _ string, connectedAt, _ time.Time) (bool, error) {
+	c.connections = append(c.connections, connectedAt)
+	return true, nil
+}
+
+// A shared store is asked to mark the leaving connection only, named by when
+// it connected (the cross-replica race).
+func TestRegistry_SharedStoreMarksOnlyTheLeavingConnection(t *testing.T) {
+	store := &connStore{MemoryAgentStore: NewMemoryAgentStore()}
+	r := NewAgentRegistry()
+	r.SetStore(store)
+	connected := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	a := &Agent{ClusterID: "c1", AgentID: "a1", Connected: connected}
+	r.Register(a)
+	r.Unregister(a)
+	if store.plain != 0 || len(store.connections) != 1 || !store.connections[0].Equal(connected) {
+		t.Fatalf("plain %d, connections %v", store.plain, store.connections)
+	}
+}

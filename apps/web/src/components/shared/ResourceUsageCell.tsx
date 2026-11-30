@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { getUsageBarColor } from '@/utils/colors'
 import { formatCPU, formatMemory } from '@/utils/formatters'
 import { TooltipPanel, TooltipRow } from './Tooltip'
+import { localRect, viewportHeight } from '@/utils/zoom'
 
 interface ResourceUsageCellProps {
   usage: number
@@ -41,7 +42,7 @@ export function ResourceUsageCell({ usage, request, limit, percent, type, size =
 
   function handleMouseEnter() {
     if (cellRef.current) {
-      const rect = cellRef.current.getBoundingClientRect()
+      const rect = localRect(cellRef.current)
       const above = rect.top > 120
       setTooltip({
         x: rect.left,
@@ -99,7 +100,7 @@ export function ResourceUsageCell({ usage, request, limit, percent, type, size =
           style={{
             left: tooltip.x,
             top: tooltip.above ? undefined : tooltip.y,
-            bottom: tooltip.above ? `calc(100vh - ${tooltip.y}px)` : undefined,
+            bottom: tooltip.above ? `${viewportHeight() - tooltip.y}px` : undefined,
           }}
         >
           <TooltipPanel className="whitespace-nowrap">

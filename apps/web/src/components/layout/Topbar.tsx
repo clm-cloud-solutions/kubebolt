@@ -2,13 +2,16 @@ import { useState, useRef, useEffect } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { isDashboardPath } from '@/utils/routes'
 import { useScope } from '@/utils/scope'
-import { Search, Server, ChevronDown, Check, Sun, Moon, Cable, ExternalLink, X, LogOut, KeyRound, Settings, Plus, PanelLeftClose, PanelLeftOpen, Building2, Users, LayoutDashboard, Network, Boxes, Shield } from 'lucide-react'
+import { Search, Server, ChevronDown, Check, Sun, Moon, Cable, ExternalLink, X, LogOut, Settings, UserCog, Plus, PanelLeftClose, PanelLeftOpen, Building2, Users, LayoutDashboard, Network, Boxes, Shield } from 'lucide-react'
 import { SearchModal } from '@/components/shared/SearchModal'
 import { NewResourceModal } from '@/components/resources/NewResourceModal'
 import { UpdateAvailableChip } from '@/components/layout/UpdateAvailableChip'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { api, API_ORIGIN } from '@/services/api'
 import { useTheme } from '@/contexts/ThemeContext'
+import { DensityControl } from '@/components/layout/DensityControl'
+import { NotificationBell } from '@/components/notifications/NotificationBell'
+import { ACCOUNT_SETTINGS_PATH } from '@/pages/account/paths'
 import { useAdminLanding } from '@/hooks/useAdminLanding'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import { useAuth } from '@/contexts/AuthContext'
@@ -502,6 +505,9 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
             </>
           )}
 
+          {/* Density, then the theme: how the app looks (DensityControl) */}
+          <DensityControl />
+
           {/* Theme toggle */}
           <button
             type="button"
@@ -511,6 +517,10 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
           >
             {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
+
+          {/* The notifications bell, in both scopes: what needs this person,
+              anywhere. Renders nothing on an install without one. */}
+          <NotificationBell />
         </div>
 
         <div className="w-px h-5 bg-kb-border" aria-hidden />
@@ -615,12 +625,6 @@ const ROLE_COLORS: Record<UserRole, string> = {
 function UserMenu() {
   const { user, isAuthEnabled, logout } = useAuth()
   const [open, setOpen] = useState(false)
-  const [changingPw, setChangingPw] = useState(false)
-  const [currentPw, setCurrentPw] = useState('')
-  const [newPw, setNewPw] = useState('')
-  const [pwError, setPwError] = useState<string | null>(null)
-  const [pwSuccess, setPwSuccess] = useState(false)
-  const [pwSaving, setPwSaving] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const adminLanding = useAdminLanding()
@@ -629,7 +633,6 @@ function UserMenu() {
     function handleClick(e: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setOpen(false)
-        setChangingPw(false)
       }
     }
     if (open) document.addEventListener('mousedown', handleClick)
@@ -637,23 +640,6 @@ function UserMenu() {
   }, [open])
 
   if (!isAuthEnabled || !user) return null
-
-  async function handleChangePassword(e: React.FormEvent) {
-    e.preventDefault()
-    setPwError(null)
-    setPwSaving(true)
-    try {
-      await api.changePassword(currentPw, newPw)
-      setPwSuccess(true)
-      setCurrentPw('')
-      setNewPw('')
-      setTimeout(() => { setChangingPw(false); setPwSuccess(false) }, 1500)
-    } catch (err) {
-      setPwError(err instanceof Error ? err.message : 'Failed to change password')
-    } finally {
-      setPwSaving(false)
-    }
-  }
 
   async function handleLogout() {
     await logout()
@@ -709,8 +695,7 @@ function UserMenu() {
           )}
 
           {/* Actions */}
-          {!changingPw ? (
-            <div className="py-1">
+          <div className="py-1">
               {/* Administration — el destino que este menú no ofrecía.
                   Un usuario en producción preguntó cómo llegar a la parte
                   administrativa de su cuenta estando dentro de un cluster. La
@@ -729,12 +714,15 @@ function UserMenu() {
                   <span>Administration</span>
                 </button>
               )}
+              {/* The person's own settings — profile, password, notifications —
+                  on their own page (/settings). The password form used to live
+                  inside this menu. */}
               <button
-                onClick={() => setChangingPw(true)}
+                onClick={() => { setOpen(false); navigate(ACCOUNT_SETTINGS_PATH) }}
                 className="w-full text-left px-4 py-2 flex items-center gap-2 text-xs text-kb-text-secondary hover:text-kb-text-primary hover:bg-kb-card-hover transition-colors"
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                Change password
+                <UserCog className="w-3.5 h-3.5" />
+                <span>Account settings</span>
               </button>
               <button
                 onClick={handleLogout}
@@ -743,36 +731,7 @@ function UserMenu() {
                 <LogOut className="w-3.5 h-3.5" />
                 Sign out
               </button>
-            </div>
-          ) : (
-            <form onSubmit={handleChangePassword} className="p-3 space-y-2">
-              {pwError && <div className="px-2 py-1 rounded bg-status-error-dim text-status-error text-[10px]">{pwError}</div>}
-              {pwSuccess && <div className="px-2 py-1 rounded bg-status-ok-dim text-status-ok text-[10px]">Password changed</div>}
-              <input
-                type="password"
-                value={currentPw}
-                onChange={e => setCurrentPw(e.target.value)}
-                placeholder="Current password"
-                required
-                className="w-full px-2 py-1 text-xs bg-kb-bg border border-kb-border rounded text-kb-text-primary placeholder-kb-text-tertiary focus:outline-none focus:border-kb-accent"
-              />
-              <input
-                type="password"
-                value={newPw}
-                onChange={e => setNewPw(e.target.value)}
-                placeholder="New password (min. 8 chars)"
-                required
-                minLength={8}
-                className="w-full px-2 py-1 text-xs bg-kb-bg border border-kb-border rounded text-kb-text-primary placeholder-kb-text-tertiary focus:outline-none focus:border-kb-accent"
-              />
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setChangingPw(false)} className="flex-1 px-2 py-1 text-[10px] border border-kb-border rounded text-kb-text-secondary hover:bg-kb-card-hover transition-colors">Cancel</button>
-                <button type="submit" disabled={pwSaving || pwSuccess} className="flex-1 px-2 py-1 text-[10px] font-medium text-white bg-kb-accent rounded hover:bg-kb-accent/90 disabled:opacity-50 transition-colors">
-                  {pwSaving ? 'Saving...' : 'Save'}
-                </button>
-              </div>
-            </form>
-          )}
+          </div>
         </div>
       )}
     </div>

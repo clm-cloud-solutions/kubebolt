@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   clockOrDate,
   clockOrDay,
+  dayAndClock,
+  formatDay,
   formatLocalDateTime,
+  timeAgo,
   localizeInlineTimestamps,
   localizeTimelineTimestamps,
   parseZonedTimestamp,
@@ -123,5 +126,28 @@ describe('clockOrDay', () => {
     const earlier = clockOrDay(new Date(2026, 7, 19, 10, 45), now)
     expect(earlier).toMatch(/Aug 19/)
     expect(earlier).not.toMatch(/10:45/)
+  })
+})
+
+describe('formatDay / timeAgo / dayAndClock', () => {
+  const now = new Date(2026, 10, 29, 20, 0, 0) // local 29 Nov 2026, 20:00
+  it('formatDay keeps the date and drops the time', () => {
+    const s = formatDay(new Date(2026, 3, 13, 9, 51, 1))
+    expect(s).toMatch(/2026/)
+    expect(s).not.toMatch(/:/)
+    expect(formatDay(undefined)).toBe('—')
+  })
+  it('timeAgo says the largest whole unit', () => {
+    expect(timeAgo(new Date(2026, 10, 29, 8, 0), now)).toBe('today')
+    expect(timeAgo(new Date(2026, 10, 26, 8, 0), now)).toBe('3 days ago')
+    expect(timeAgo(new Date(2026, 3, 13, 9, 51), now)).toBe('7 months ago')
+    expect(timeAgo(new Date(2024, 3, 13), now)).toBe('2 years ago')
+  })
+  it('dayAndClock places the moment without seconds or zone', () => {
+    expect(dayAndClock(new Date(2026, 10, 29, 19, 50, 58), now)).toMatch(/^Today, /)
+    expect(dayAndClock(new Date(2026, 10, 28, 19, 50), now)).toMatch(/^Yesterday, /)
+    const older = dayAndClock(new Date(2026, 10, 2, 19, 50), now)
+    expect(older).not.toMatch(/Today|Yesterday|2026|GMT|:58/)
+    expect(dayAndClock(new Date(2025, 10, 2, 19, 50), now)).toMatch(/2025/)
   })
 })

@@ -149,3 +149,51 @@ export function clockOrDay(value: string | number | Date, now: Date = new Date()
   }
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
+
+/**
+ * A day, without the time: "Apr 13, 2026". For dates where the hour adds
+ * nothing (when an account was created).
+ */
+export function formatDay(value: string | number | Date | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+/**
+ * How long ago, in the largest whole unit: "today", "3 days ago",
+ * "7 months ago", "2 years ago".
+ */
+export function timeAgo(value: string | number | Date, now: Date = new Date()): string {
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  const days = Math.floor((now.getTime() - d.getTime()) / 86_400_000)
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+  if (days < 1) return 'today'
+  if (days < 31) return rtf.format(-days, 'day')
+  const months = Math.floor(days / 30.44)
+  if (months < 12) return rtf.format(-months, 'month')
+  return rtf.format(-Math.floor(days / 365.25), 'year')
+}
+
+/**
+ * When something happened, placed on the reader's calendar without seconds
+ * or zone: "Today, 7:50 PM", "Yesterday, 7:50 PM", "Nov 27, 7:50 PM", and the
+ * year when it is not this one. The full stamp belongs in a tooltip
+ * (formatLocalDateTime).
+ */
+export function dayAndClock(value: string | number | Date, now: Date = new Date()): string {
+  const d = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(d.getTime())) return '—'
+  const clock = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  if (d.toDateString() === now.toDateString()) return `Today, ${clock}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday, ${clock}`
+  const day = d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  })
+  return `${day}, ${clock}`
+}
