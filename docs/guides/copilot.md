@@ -46,7 +46,7 @@ are looking at when the answer lives in another one. It changes nothing in any c
 `propose_set_resources`, `propose_set_image`, `propose_set_env`, `propose_patch_hpa`. A
 proposal changes nothing by itself; see [Actions and approval](#actions-and-approval).
 
-**Plans (Beta)** — `create_plan` drafts a Kobi Plan: a reviewable set of changes to the current
+**Plans (Preview)** — `create_plan` drafts a Kobi Plan: a reviewable set of changes to the current
 cluster that KubeBolt builds from its own deterministic engine (right-sizing). Kobi picks the
 scope; every value comes from the engine. Each step carries the value per pod, its risk, who
 manages the workload (provider, operator, GitOps, Helm, or unknown) and what it frees in CPU and
@@ -76,8 +76,8 @@ falls only when nodes or disks are removed. The observed impact is that bill, be
 Consolidation plans, which say which nodes each pool could do without, and the bill's path across
 plans come with KubeBolt Cloud and Enterprise. A plan is KubeBolt's suggestion: whether and how
 to apply each step is yours to decide and measure. **Plans** in the sidebar lists every plan of
-the clusters you can see, live (draft or exported) or all, with what each one frees. Plans are in
-beta: the pages link to the feedback form.
+the clusters you can see, live (draft or exported) or all, with what each one frees. Plans are a
+Preview: the pages link to the feedback form.
 
 **Cloud connectors** — when the cause sits outside the cluster, Kobi reads the AWS or Azure
 resources a workload depends on (`mcp__aws__…`, `mcp__azure__…`), read-only by

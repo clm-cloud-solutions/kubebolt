@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.0] — 2026-11-30
+
+Kobi Plans reaches its first release as a Preview, with right-sizing plans
+from end to end. Each person gets a notifications bell, and more of KubeBolt
+fits on a laptop screen.
+
+This is a drop-in upgrade over 2.7.4. There is no migration: the new BoltDB
+buckets are created at boot. The chart has no new values, and the agent stays
+at 1.4.11.
+
 ### Added
 
 - **Kobi Plans (Preview): right-sizing plans.** Kobi drafts a plan, a set of
