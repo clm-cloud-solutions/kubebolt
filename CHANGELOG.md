@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Plans, the insight history and Kobi name a cluster no agent connects.** A
+  cluster's name was read only under its agent context, so the cluster a Helm
+  install runs in, or a kubeconfig context, showed by its UID. It now shows
+  the name it was given, else its context's name.
+
 ## [2.8.0] — 2026-11-30
 
 Kobi Plans reaches its first release as a Preview, with right-sizing plans
