@@ -186,17 +186,25 @@ func usageIndex(p95, peak []vmRow, scale float64) map[string]rightsizing.Usage {
 	out := make(map[string]rightsizing.Usage, len(p95))
 	for _, r := range p95 {
 		if k := key(r); k != "" {
-			out[k] = rightsizing.Usage{P95: int64(r.Value*scale + 0.5)}
+			out[k] = rightsizing.Usage{P95: measuredUp(r.Value * scale)}
 		}
 	}
 	for _, r := range peak {
 		k := key(r)
 		if u, ok := out[k]; ok {
-			u.Peak = int64(r.Value*scale + 0.5)
+			u.Peak = measuredUp(r.Value * scale)
 			out[k] = u
 		}
 	}
 	return out
+}
+
+// measuredUp turns a measured usage into whole units, rounded up: rounded to
+// the nearest it read 100.226m as 100m, and the new request (×1.2, 120m) came
+// out under the P95's own 120.27m. The slack absorbs float noise (0.123 cores
+// is 123.00000000000001m, still 123).
+func measuredUp(v float64) int64 {
+	return int64(math.Ceil(v - 1e-6))
 }
 
 // rightSizingWorkloads is every Deployment, StatefulSet and DaemonSet with

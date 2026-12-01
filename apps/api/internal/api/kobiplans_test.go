@@ -52,6 +52,12 @@ func TestUsageIndex(t *testing.T) {
 	if u := idx["ns/Deployment/web/app"]; u.P95 != 123 || u.Peak != 500 {
 		t.Errorf("usage = %+v", u)
 	}
+	// Rounded up, never to the nearest: a P95 of 100.226m is 101m, so the
+	// new request covers it (101 × 1.2 → 130m, not 120m under 120.27m).
+	up := usageIndex([]vmRow{row("app", 0.100226)}, nil, 1000)
+	if u := up["ns/Deployment/web/app"]; u.P95 != 101 {
+		t.Errorf("a P95 of 100.226m read as %dm, want 101m", u.P95)
+	}
 }
 
 func nodePricesVM(t *testing.T, cpu, ram string) {

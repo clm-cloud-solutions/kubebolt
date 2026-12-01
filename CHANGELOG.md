@@ -13,7 +13,10 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   hour old read 98m where it uses 8m, and set its workload's request to
   120m. Only pods with at least the minimum history (the same setting the
   cluster needs) count, for the CPU P95, the memory P95 and the peak; a
-  workload none of whose pods has it yet gets no recommendation.
+  workload none of whose pods has it yet gets no recommendation. The
+  measured usage is rounded up as well: rounded to the nearest, a CPU P95
+  of 100.226m read as 100m and its new request came out at 120m, under the
+  120.27m the rule asks for.
 
 - **Right-sizing raises a request the pods exceed by a quarter, however small
   the raise.** A raise under 50m / 100Mi per pod was never suggested, so a
