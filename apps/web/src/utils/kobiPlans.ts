@@ -498,7 +498,7 @@ export interface ObservedImpactCard {
 // the plan freed rides in the caption. Without the bill, the freed capacity
 // is the figure and its list price is what now sits idle.
 export function observedImpact(
-  plan: Pick<KobiPlanView, 'impact' | 'steps' | 'baseline' | 'exportedAt'>,
+  plan: Pick<KobiPlanView, 'impact' | 'steps' | 'baseline' | 'exportedAt'> & Partial<Pick<KobiPlanView, 'kind'>>,
   now = Date.now(),
 ): ObservedImpactCard {
   const o = plan.impact.observed
@@ -508,6 +508,17 @@ export function observedImpact(
     // A plan that raises requests (finding #115) is measured both ways and
     // never read as a saving that has not come yet.
     const raised = raises(plan.impact) || !!added
+    // A right-sizing plan changes requests; the bill moves only when nodes
+    // come or go, for whatever reason (P37). Its figure is what the plan
+    // changed, and the bill rides in the caption as context: rate against
+    // rate with the nodes on each side.
+    if (plan.kind === 'rightsizing') {
+      const card = raised
+        ? observedBothWays(plan.impact, o, measuredWords(o.windowDays), podsOf(plan.steps.filter(isDone)))
+        : observedFreed(plan.impact.estimated, o, measuredWords(o.windowDays))
+      const context = billContext(o)
+      return context ? { ...card, caption: `${card.caption} · ${context}` } : card
+    }
     const bill = o.clusterCost
     if (bill) {
       const change = Math.round((bill.after - bill.before) * 100) / 100
@@ -546,6 +557,24 @@ export function observedImpact(
 }
 
 const isDone = (s: Pick<PlanStep, 'status'>) => s.status === 'applied' || s.status === 'verified'
+
+// billContext: the cluster's bill beside a right-sizing plan's impact. The
+// run-rate with its nodes when the baseline has it (P37); a plan exported
+// before has only the 7-day average against the window after, said as such.
+function billContext(o: PlanObserved): string | null {
+  const r = o.clusterRate
+  if (r) {
+    const nodes =
+      r.nodesBefore && r.nodesAfter
+        ? r.nodesBefore === r.nodesAfter
+          ? ` · ${r.nodesAfter} nodes`
+          : ` · ${r.nodesBefore} → ${r.nodesAfter} nodes`
+        : ''
+    return `cluster bill at its rate ${formatPlanMoney(r.before, r.currency)} → ${formatPlanMoney(r.after, r.currency)}/month${nodes}`
+  }
+  const b = o.clusterCost
+  return b ? `cluster bill ${formatPlanMoney(b.before, b.currency)} → ${formatPlanMoney(b.after, b.currency)}/month, every change counted` : null
+}
 
 // podsOf: the pods the steps' values apply to, added up.
 function podsOf(steps: Pick<PlanStep, 'evidence'>[]): number {

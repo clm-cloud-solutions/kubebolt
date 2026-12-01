@@ -57,6 +57,9 @@ func (h *handlers) planFacts(ctx context.Context, conn *cluster.Connector, p kob
 	if last := p.LastAppliedAt(); last != nil && !now.Before(last.Add(kobiplan.ImpactAfter)) && p.Baseline != nil && p.Baseline.ClusterCost != nil {
 		out.ClusterCostAfter = h.costAfter(ctx, p.ClusterID, clusterCostExpr(p.Baseline), *last, price())
 	}
+	if last := p.LastAppliedAt(); last != nil && !now.Before(last.Add(kobiplan.ImpactAfter)) && p.Baseline != nil && p.Baseline.ClusterRate != nil {
+		out.ClusterRateAfter, out.ClusterNodesAfter = h.rateAt(ctx, p.ClusterID, last.Add(kobiplan.ImpactAfter), price())
+	}
 	return out
 }
 
@@ -107,6 +110,27 @@ func (h *handlers) costAfter(ctx context.Context, clusterID, expr string, from t
 		return nil
 	}
 	return &kobiplan.Money{Monthly: math.Round(rows[0].Value*hoursPerMonth*pricing.Factor*100) / 100, Currency: pricing.Currency, Source: "opencost"}
+}
+
+// rateAt is the bill's run-rate and its nodes at a moment (P37), in the
+// pricing's currency: the other side of the rate captured at export.
+func (h *handlers) rateAt(ctx context.Context, clusterID string, at time.Time, pricing kobiplan.Pricing) (*kobiplan.Money, int) {
+	if !pricing.Rates.Available() {
+		return nil, 0
+	}
+	scope := func(q string) string {
+		return scopeQueryByTenant(scopeQueryByCluster(q, clusterID), metricsTenantPinCtx(ctx))
+	}
+	rows, err := runInstantQueryAt(ctx, scope(clusterBillRateQuery), at)
+	if err != nil || len(rows) == 0 || math.IsNaN(rows[0].Value) {
+		return nil, 0
+	}
+	rate := &kobiplan.Money{Monthly: math.Round(rows[0].Value*hoursPerMonth*pricing.Factor*100) / 100, Currency: pricing.Currency, Source: "opencost"}
+	nodes := 0
+	if n, err := runInstantQueryAt(ctx, scope(clusterNodesQuery), at); err == nil && len(n) > 0 && !math.IsNaN(n[0].Value) {
+		nodes = int(n[0].Value)
+	}
+	return rate, nodes
 }
 
 // workloadAllocationExpr is the workload's hourly OpenCost cost, the sum the

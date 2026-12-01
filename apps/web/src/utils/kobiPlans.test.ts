@@ -312,3 +312,45 @@ describe('observedImpact before the plan is done', () => {
     expect(card.description).toBe('measured so far: 100m CPU freed')
   })
 })
+
+// P37: a right-sizing plan's figure is what it changed; the cluster's bill is
+// context, rate against rate with the nodes on each side, so a cluster that
+// grew from 5 to 8 nodes in the meantime is not read as the plan's doing.
+describe('observedImpact of a finished right-sizing plan', () => {
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  const done = { status: 'verified', evidence: { pods: 8 } } as never
+  const base = {
+    kind: 'rightsizing' as const,
+    impact: { estimated: { cpuMilli: 0, memBytes: 0, money: eur(0) }, adds: { cpuMilli: 560, memBytes: 0, money: eur(15) } },
+    steps: [done],
+    baseline: null,
+    exportedAt: '2026-12-01T16:20:00Z',
+  }
+  it('heads with the plan\'s change and gives the bill at its rate, with the nodes', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...base.impact,
+        observed: {
+          measuredAt: '', windowDays: 7, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560,
+          clusterCost: { before: 1181.69, after: 1700.32, currency: 'eur', attributed: false },
+          clusterRate: { before: 1100, after: 1700.32, currency: 'eur', nodesBefore: 5, nodesAfter: 8 },
+        },
+      },
+    } as never)
+    expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
+    expect(card.bills).toBeUndefined()
+    expect(card.caption).toMatch(/· cluster bill at its rate .*1,100\.00 → .*1,700\.32\/month · 5 → 8 nodes$/)
+  })
+  it('says what an older plan has: the 7-day bill against the window after, every change counted', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...base.impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560, clusterCost: { before: 1181.69, after: 1700.32, currency: 'eur', attributed: false } },
+      },
+    } as never)
+    expect(card.value).toBe('100%')
+    expect(card.caption).toMatch(/· cluster bill .*1,181\.69 → .*1,700\.32\/month, every change counted$/)
+  })
+})

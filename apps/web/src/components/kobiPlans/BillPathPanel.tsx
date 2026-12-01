@@ -214,7 +214,7 @@ export function BillPathBody({ path, fleet = false, onPickCluster }: { path: Pla
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-kb-border text-[12px] text-kb-text-tertiary">
         <span>
-          Axis from {formatPlanMoney(lo, cur)}.{' '}
+          Axis from {formatPlanMoney(lo, cur)}. The bill today is the last hour&apos;s cost at a month&apos;s rate, as Cost reads it.{' '}
           {idle > 0 && reserved > 0
             ? 'Right-sizing shows, at list prices, what the capacity it frees and the capacity it reserves more cost: the nodes stay, so neither is in the total until a node goes or comes. '
             : idle > 0

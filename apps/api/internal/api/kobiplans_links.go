@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -76,9 +75,10 @@ func planLinks(store copilot.PlanStore, tenant string, p kobiplan.Plan, now time
 	return dependsOn, leadsTo
 }
 
-// clusterBillNow is the cluster's bill at list prices a month (clusterBillExpr,
-// averaged over the last 7 days like the baseline), in the org's currency;
-// nil without OpenCost.
+// clusterBillNow is the cluster's bill at list prices a month at its run-rate:
+// the last hour's cost (clusterBillRateQuery, P37), as the Cost tab reads it,
+// in the org's currency; nil without OpenCost. It was the 7-day average, which
+// mixed the nodes that came or went that week and was then shown as today.
 func (h *handlers) clusterBillNow(ctx context.Context, clusterID string) *kobiplan.Money {
 	ctx, cancel := context.WithTimeout(ctx, clusterBillTimeout)
 	defer cancel()
@@ -86,7 +86,7 @@ func (h *handlers) clusterBillNow(ctx context.Context, clusterID string) *kobipl
 	if !pricing.Rates.Available() {
 		return nil
 	}
-	q := scopeQueryByTenant(scopeQueryByCluster(fmt.Sprintf(`avg_over_time((%s)[%dd:1h])`, clusterBillExpr, planBaselineDays), clusterID), metricsTenantPinCtx(ctx))
+	q := scopeQueryByTenant(scopeQueryByCluster(clusterBillRateQuery, clusterID), metricsTenantPinCtx(ctx))
 	rows, err := runInstantQuery(ctx, q)
 	if err != nil || len(rows) == 0 || math.IsNaN(rows[0].Value) {
 		return nil

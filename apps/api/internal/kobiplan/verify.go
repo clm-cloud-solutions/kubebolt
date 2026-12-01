@@ -79,6 +79,10 @@ type StepFacts struct {
 type PlanFacts struct {
 	Steps            map[string]StepFacts
 	ClusterCostAfter *Money
+	// ClusterRateAfter and ClusterNodesAfter are the bill's run-rate and its
+	// nodes when the impact is measured (P37).
+	ClusterRateAfter  *Money
+	ClusterNodesAfter int
 }
 
 // Verify writes the facts into the plan. changed: anything moved (Update);
@@ -418,6 +422,13 @@ func (p *Plan) observedPlan(f PlanFacts, now time.Time) *Observed {
 	}
 	if p.Baseline != nil && p.Baseline.ClusterCost != nil && f.ClusterCostAfter != nil && p.Baseline.ClusterCost.Currency == f.ClusterCostAfter.Currency {
 		o.ClusterCost = &ClusterCostDelta{CostDelta: CostDelta{Before: p.Baseline.ClusterCost.Monthly, After: f.ClusterCostAfter.Monthly, Currency: f.ClusterCostAfter.Currency}}
+	}
+	if p.Baseline != nil && p.Baseline.ClusterRate != nil && f.ClusterRateAfter != nil && p.Baseline.ClusterRate.Currency == f.ClusterRateAfter.Currency {
+		o.ClusterRate = &ClusterRateDelta{
+			CostDelta:   CostDelta{Before: p.Baseline.ClusterRate.Monthly, After: f.ClusterRateAfter.Monthly, Currency: f.ClusterRateAfter.Currency},
+			NodesBefore: p.Baseline.ClusterNodes,
+			NodesAfter:  f.ClusterNodesAfter,
+		}
 	}
 	return o
 }

@@ -213,6 +213,30 @@ func TestVerify_ObservedImpact(t *testing.T) {
 	}
 }
 
+// The bill's run-rate before and after, with the nodes on each side, rides
+// with the measured impact as context (P37): a cluster that went from 5 to 8
+// nodes says so, never the plan.
+func TestVerify_ClusterRateWithItsNodes(t *testing.T) {
+	p := appliedExample(t)
+	p.Baseline.ClusterRate = &Money{Monthly: 500, Currency: "usd"}
+	p.Baseline.ClusterNodes = 5
+	p.Verify(factsFor(StepFacts{Found: true, SpecHash: "sha256:new", Live: liveValues(liveAsStep), Pods: 3, Checked: true, RolloutComplete: true}), usdRates, t0.Add(VerifyAfter))
+	f := PlanFacts{
+		Steps:             map[string]StepFacts{"s1": {Found: true, SpecHash: "sha256:new", Live: liveValues(liveAsStep), Pods: 3, Measured: true, WindowDays: 7}},
+		ClusterCostAfter:  &Money{Monthly: 96, Currency: "usd"},
+		ClusterRateAfter:  &Money{Monthly: 800, Currency: "usd"},
+		ClusterNodesAfter: 8,
+	}
+	p.Verify(f, usdRates, t0.Add(ImpactAfter))
+	r := p.Impact.Observed.ClusterRate
+	if r == nil || r.Before != 500 || r.After != 800 || r.NodesBefore != 5 || r.NodesAfter != 8 {
+		t.Fatalf("cluster rate = %+v", r)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A right-sizing step goes both ways (finding #115): what it lowered is
 // measured as freed and what it raised as added, apart, never netted.
 func TestObservedStep_MeasuresARaiseApart(t *testing.T) {

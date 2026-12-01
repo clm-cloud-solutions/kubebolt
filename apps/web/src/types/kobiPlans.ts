@@ -62,6 +62,10 @@ export interface PlanBaseline {
   // 'bill': the cluster's bill at list prices (nodes, disks, load balancers,
   // the management fee). Absent: the nodes alone (plans exported before 26-nov).
   clusterCostCovers?: 'bill'
+  // The bill's run-rate at export (the last hour's cost, a month at that rate)
+  // and the nodes it paid for then (P37).
+  clusterRate?: PlanMoney
+  clusterNodes?: number
 }
 
 // One resource's findings, per pod (finding #115): the CPU P95 and the memory
@@ -98,6 +102,9 @@ export interface PlanObserved {
   memBytesAdded?: number
   allocatedCost?: PlanCostDelta
   clusterCost?: PlanCostDelta & { attributed: boolean }
+  // The bill's run-rate before and after, with the nodes on each side:
+  // context for a right-sizing plan, never its figure (P37).
+  clusterRate?: PlanCostDelta & { nodesBefore?: number; nodesAfter?: number }
 }
 
 // One run of a step's checks (plans-07): each check's outcome is ok, failed,

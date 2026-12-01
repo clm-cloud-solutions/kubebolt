@@ -157,6 +157,15 @@ type ClusterCostDelta struct {
 	Attributed bool `json:"attributed"`
 }
 
+// ClusterRateDelta is the bill's run-rate before (at export) and after (when
+// the plan's impact is measured), with the nodes on each side: context, never
+// the plan's figure (P37).
+type ClusterRateDelta struct {
+	CostDelta
+	NodesBefore int `json:"nodesBefore,omitempty"`
+	NodesAfter  int `json:"nodesAfter,omitempty"`
+}
+
 // Observed is the measured impact, 7 days after a step is applied, against
 // the baseline captured at export (P20).
 type Observed struct {
@@ -173,6 +182,8 @@ type Observed struct {
 	AllocatedCost *CostDelta `json:"allocatedCost,omitempty"`
 	// ClusterCost is set on the plan, never on a step.
 	ClusterCost *ClusterCostDelta `json:"clusterCost,omitempty"`
+	// ClusterRate is set on the plan too, when its baseline has the rate.
+	ClusterRate *ClusterRateDelta `json:"clusterRate,omitempty"`
 }
 
 // Impact is what a plan or a step is expected to bring and what it brought.
@@ -201,6 +212,14 @@ type Baseline struct {
 	// management fee); empty for the nodes alone, the baseline of a plan
 	// exported before 26-nov. The cost after is measured on the same parts.
 	ClusterCostCovers string `json:"clusterCostCovers,omitempty"`
+	// ClusterRate is the bill's run-rate when the plan was exported: the last
+	// hour's cost, a month at that rate (the Cost tab's figure); ClusterNodes
+	// the nodes it was paying for then. A right-sizing plan's impact shows the
+	// bill as context, rate against rate with the nodes on each side (P37): a
+	// 7-day average against a later window counted every node that came or
+	// went in between as the plan's.
+	ClusterRate  *Money `json:"clusterRate,omitempty"`
+	ClusterNodes int    `json:"clusterNodes,omitempty"`
 }
 
 // CoversBill marks a cluster cost that is the cluster's bill, not its nodes

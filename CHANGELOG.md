@@ -40,6 +40,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     Requests and limits are read live, so an applied step shows on the next
     read. Its queries have their own client (`rightsizing`) with its own
     timeout, apart from the dashboards' 15 s.
+  - A right-sizing plan's observed impact heads with what the plan changed;
+    the cluster's bill rides beside it as context, its run-rate before and
+    after with the nodes on each side («5 → 8 nodes»). Comparing a 7-day
+    average before export with the window after counted every node that came
+    or went in between as the plan's doing. The bill's path reads «the bill
+    today» as the run-rate too, the last hour's cost at a month's rate, as
+    the Cost tab does.
   - A plan's measured impact counts what its raised requests reserve more,
     apart from what it freed: the observed impact compares both with the
     estimate, OpenCost's allocation reads before → after (a raise is not idle

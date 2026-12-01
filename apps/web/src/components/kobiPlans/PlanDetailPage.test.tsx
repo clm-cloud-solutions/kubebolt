@@ -133,7 +133,9 @@ describe('PlanDetailPage', () => {
     expect((await screen.findByRole('status')).textContent).toContain('Nothing changed since the last check')
   })
 
-  it('shows the observed impact on the cluster bill once the plan is measured', async () => {
+  // P37: a right-sizing plan's figure is what it changed; the bill rides as
+  // context, every change on it counted, never as the plan's saving.
+  it('shows what a right-sizing plan changed once measured, with the bill as context', async () => {
     const plan = kyvernoPlan()
     getPlan.mockResolvedValue({
       ...plan,
@@ -150,9 +152,10 @@ describe('PlanDetailPage', () => {
       baseline: { capturedAt: '2026-11-26T10:00:00Z', windowDays: 7, clusterCost: { monthly: 96.5, currency: 'eur', source: 'opencost' }, clusterCostCovers: 'bill' },
     })
     renderPage()
-    // Freed requests on the same nodes are no saving: the bill did not move.
-    expect(await screen.findByText('on the cluster bill: no saving yet')).toBeTruthy()
-    expect(screen.getByText(/96[.,]50.*→.*96[.,]50.* · 80m CPU freed · 7 days measured/)).toBeTruthy()
+    // 80m of the 330m it estimated; freed requests on the same nodes sit idle.
+    expect(await screen.findByText('24%')).toBeTruthy()
+    expect(screen.getByText(/measured: 80m CPU freed, idle while the nodes stay/)).toBeTruthy()
+    expect(screen.getByText(/7 days measured · .*1[.,]94\/month at list prices · cluster bill .*96[.,]50 → .*96[.,]50\/month, every change counted/)).toBeTruthy()
     expect(screen.queryByText(/savings/)).toBeNull()
     expect(screen.getByText(/whether and how to apply each step is your decision/)).toBeTruthy()
   })
