@@ -266,17 +266,17 @@ export function CostKpis({ cost, savingsMonthly, recCount, ratesAvailable, right
                 ? 'P95 not computed'
                 : rightSizing === 'recs'
                   ? 'a saving only once nodes go'
-                  : 'P95 over 7d'}
+                  : '7 days, busiest pod'}
           </>
         }
         info={
           <>
-            <TooltipHeader right="P95 over 7d">Rightsizing: capacity freed</TooltipHeader>
+            <TooltipHeader right="7 days · busiest pod">Rightsizing: capacity freed</TooltipHeader>
             <TooltipRow color="#22d68a" label="Basis" value="reclaimable × node list prices" />
             <TooltipNote>
-              What the recommendations below would free: the reclaimable cores / GiB (each
-              workload&apos;s P95 over 7 days plus headroom) priced at this cluster&apos;s CPU and RAM
-              list prices. It is not a saving yet: freed requests become idle on the same
+              What the recommendations below would free: the reclaimable cores / GiB (what
+              each container&apos;s busiest pod used over 7 days plus headroom, by half a request
+              at most in one step) priced at this cluster&apos;s CPU and RAM list prices. It is not a saving yet: freed requests become idle on the same
               nodes, and the bill falls only when nodes or disks are removed. The gauge is
               the share of the node spend idle after rightsizing, what consolidating onto
               fewer nodes could turn into a lower bill. These are suggestions: measure each

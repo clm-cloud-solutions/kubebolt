@@ -214,6 +214,14 @@ func (r *renderer) plan() {
 	}
 }
 
+// ownerNote says how the step's owner was decided when a marker did not
+// hold (finding #115).
+func (r *renderer) ownerNote(s Step) {
+	if o := s.Target.Owner; o != nil && o.Note != "" {
+		r.line("# Note: %s.", o.Note)
+	}
+}
+
 // cluster renders a step applied against the cluster.
 func (r *renderer) cluster(s Step) {
 	changes, err := stepChanges(s)
@@ -222,6 +230,7 @@ func (r *renderer) cluster(s Step) {
 		r.unknown++
 	}
 	r.line("# %s", stepTitle(s))
+	r.ownerNote(s)
 	if unknownOwner {
 		r.line("# Nobody was identified as its owner: check that nothing reverts it (Helm, Argo CD, Flux or another controller).")
 	}
@@ -263,6 +272,7 @@ func (r *renderer) release(g *releaseGroup) {
 	var unplaced []string
 	for _, s := range g.steps {
 		r.line("# %s", stepTitle(s))
+		r.ownerNote(s)
 		changes, err := stepChanges(s)
 		if err != nil {
 			r.line("#   %v", err)
@@ -326,6 +336,7 @@ func (r *renderer) gitops(s Step) {
 	r.gitopsSteps++
 	who := ownerName(s.Target.Owner)
 	r.line("# %s — %s", stepTitle(s), who)
+	r.ownerNote(s)
 	r.line("# Make this change in the repository: %s puts back anything changed in the cluster.", who)
 	changes, err := stepChanges(s)
 	if err != nil {

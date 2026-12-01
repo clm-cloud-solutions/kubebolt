@@ -9,8 +9,9 @@ var chatDescriptions = map[string]string{
 	// The rules, insufficientHistory and lowConfidence ride in the output, with
 	// what to say about each.
 	"get_right_sizing": "Get right-sizing recommendations, the engine and numbers of the Capacity and Cost " +
-		"screens: near-limit, over-provisioned and no-specs workloads from the 7-day P95 against requests and " +
-		"limits, with suggested values and the reclaimable total. To act on them: create_plan.",
+		"screens: near-limit, under-requested, over-provisioned and no-specs containers, measured on the busiest " +
+		"pod over 7 days, with per-pod suggested values, what lowering frees and what raising adds. To act on " +
+		"them: create_plan.",
 
 	// The catalogue's text without the sentence its container argument already
 	// says (a multi-container pod without one answers with the list).

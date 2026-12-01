@@ -4,7 +4,7 @@ import { HoverTooltip, TooltipHeader, TooltipRow, TooltipNote } from '@/componen
 import { AskCopilotButton } from '@/components/copilot/AskCopilotButton'
 import { formatMoney, formatCPU, formatMemory } from '@/utils/formatters'
 import { estimateMonthlySavings, type NodeRates } from '@/hooks/useClusterCost'
-import { historyNeededLabel, managedByWords, type Recommendation, type RightSizingState } from '@/hooks/useRightSizing'
+import { historyNeededLabel, managedByWords, recChange, type Recommendation, type RightSizingState } from '@/hooks/useRightSizing'
 
 // CostRightsizing — the FinOps lens on the shared right-sizing engine
 // (design/kubebolt-cost-redesign.html "Rightsizing recommendations").
@@ -54,8 +54,7 @@ interface Priced {
 function priceRecs(recs: Recommendation[], rates: NodeRates): Priced[] {
   return recs
     .map((rec) => {
-      const cpuReclaimMilli = rec.cpu.state === 'over' ? rec.cpu.request - rec.cpu.suggest : 0
-      const memReclaimBytes = rec.mem.state === 'over' ? rec.mem.request - rec.mem.suggest : 0
+      const { freedCpu: cpuReclaimMilli, freedMem: memReclaimBytes } = recChange(rec)
       const savings = rec.managedBy ? 0 : estimateMonthlySavings(cpuReclaimMilli, memReclaimBytes, rates)
       return { rec, savings, cpuReclaimMilli, memReclaimBytes }
     })
@@ -80,16 +79,18 @@ export function CostRightsizing({ recs, rates, savingsMonthly, rightSizing, minH
       // ~$0.39/mo as "$0" and the LLM read it as nothing freed. Named for
       // what it is: the list price of the capacity freed, not a saving.
       freed_usd_per_mo_at_list_price: Math.round(savings * 100) / 100,
+      // Every value below is per pod; what is freed is that × pods.
+      pods: rec.pods,
     }
     if (rec.cpu.state === 'over') {
-      if (rec.cpu.request > 0) blob.cpu_request_milli = Math.round(rec.cpu.request)
-      if (rec.cpu.p95 > 0) blob.cpu_p95_milli = Math.round(rec.cpu.p95)
-      if (rec.cpu.suggest > 0) blob.cpu_suggest_milli = Math.round(rec.cpu.suggest)
+      if (rec.cpu.request > 0) blob.cpu_request_milli_per_pod = Math.round(rec.cpu.request)
+      if (rec.cpu.p95 > 0) blob.cpu_p95_milli_per_pod = Math.round(rec.cpu.p95)
+      if (rec.cpu.suggestRequest) blob.cpu_suggest_milli_per_pod = Math.round(rec.cpu.suggestRequest)
     }
     if (rec.mem.state === 'over') {
-      if (rec.mem.request > 0) blob.mem_request_mib = Math.round(rec.mem.request / (1024 * 1024))
-      if (rec.mem.p95 > 0) blob.mem_p95_mib = Math.round(rec.mem.p95 / (1024 * 1024))
-      if (rec.mem.suggest > 0) blob.mem_suggest_mib = Math.round(rec.mem.suggest / (1024 * 1024))
+      if (rec.mem.request > 0) blob.mem_request_mib_per_pod = Math.round(rec.mem.request / (1024 * 1024))
+      if (rec.mem.peak) blob.mem_peak_mib_per_pod = Math.round(rec.mem.peak / (1024 * 1024))
+      if (rec.mem.suggestRequest) blob.mem_suggest_mib_per_pod = Math.round(rec.mem.suggestRequest / (1024 * 1024))
     }
     return blob
   })
@@ -107,11 +108,13 @@ export function CostRightsizing({ recs, rates, savingsMonthly, rightSizing, minH
           <HoverTooltip
             body={
               <>
-                <TooltipHeader right="P95 over 7d">Rightsizing: capacity freed</TooltipHeader>
+                <TooltipHeader right="7 days · busiest pod">Rightsizing: capacity freed</TooltipHeader>
                 <TooltipRow color="#22d68a" label="Basis" value="reclaimable × node list prices" />
                 <TooltipNote>
-                  What shrinking over-provisioned workloads to their P95 usage over 7 days
-                  plus headroom would free, priced at this cluster's CPU and RAM list prices.
+                  What shrinking over-provisioned workloads to what they use over 7 days (CPU at
+                  its P95, memory at its peak, on the busiest pod) plus headroom would free, by
+                  half a request at most in one step, priced at this cluster's CPU and RAM list
+                  prices.
                   It is not a saving yet: the freed capacity sits idle on the same nodes, and
                   the bill falls only when nodes or disks are removed. These are suggestions to
                   measure before and after. Near-limit and no-specs recommendations, a sizing
@@ -133,7 +136,7 @@ export function CostRightsizing({ recs, rates, savingsMonthly, rightSizing, minH
               payload={{
                 type: 'panel_inquiry',
                 panel: 'right_sizing',
-                rangeLabel: 'P95 over 7d',
+                rangeLabel: '7 days, busiest pod',
                 rows: kobiRows,
                 truncatedFromTotal: priced.filter((p) => !p.rec.managedBy).length,
               }}
@@ -143,7 +146,7 @@ export function CostRightsizing({ recs, rates, savingsMonthly, rightSizing, minH
           )}
         </div>
         <span className="text-[10px] font-mono text-kb-text-tertiary shrink-0">
-          P95 over 7d
+          7 days · busiest pod
         </span>
       </div>
 
@@ -262,8 +265,8 @@ function RowTooltip({
         <>
           <TooltipRow
             color="#22d68a"
-            label="CPU request"
-            value={`${formatCPU(rec.cpu.request)} → ${formatCPU(rec.cpu.suggest)}`}
+            label={perPodLabel('CPU request', rec.pods)}
+            value={`${formatCPU(rec.cpu.request)} → ${formatCPU(rec.cpu.suggestRequest ?? rec.cpu.request)}`}
           />
           <TooltipRow
             color={null}
@@ -276,21 +279,27 @@ function RowTooltip({
         <>
           <TooltipRow
             color="#4c9aff"
-            label="Mem request"
-            value={`${formatMemory(rec.mem.request)} → ${formatMemory(rec.mem.suggest)}`}
+            label={perPodLabel('Mem request', rec.pods)}
+            value={`${formatMemory(rec.mem.request)} → ${formatMemory(rec.mem.suggestRequest ?? rec.mem.request)}`}
           />
           <TooltipRow
             color={null}
-            label="Mem P95 · frees"
-            value={`${formatMemory(rec.mem.p95)} · ${formatMoney(memWorth, { exact: true })}/mo`}
+            label="Mem peak · frees"
+            value={`${formatMemory(rec.mem.peak || rec.mem.p95)} · ${formatMoney(memWorth, { exact: true })}/mo`}
           />
         </>
       )}
       <TooltipNote>
-        Suggested size = each resource's P95 over 7d plus headroom. Applying it frees the
-        reclaimable capacity, worth the $/mo at this cluster's list prices: a saving only once
-        nodes go.
+        Suggested size = what the busiest pod used over 7 days (CPU at its P95, memory at its
+        peak) plus headroom, by half a request at most in one step. Applying it frees the
+        reclaimable capacity over every pod, worth the $/mo at this cluster's list prices: a
+        saving only once nodes go.
       </TooltipNote>
     </>
   )
+}
+
+// perPodLabel names a per-pod value when the workload runs more than one pod.
+function perPodLabel(label: string, pods: number): string {
+  return pods > 1 ? `${label} · per pod (${pods})` : label
 }

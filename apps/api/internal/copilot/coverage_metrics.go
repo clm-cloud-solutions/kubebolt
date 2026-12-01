@@ -400,10 +400,11 @@ func summarizeRightSizing(res rightsizing.Result, namespace, severity string, li
 		}
 		rows = append(rows, r)
 	}
-	// What the matched rows hand back, the engine's rule (Totals): a filtered
-	// call used to return the whole cluster's total next to one namespace's
-	// rows, and Kobi read it as that namespace's (Kobi Plans live test, 25-nov).
-	var reclaimCPU, reclaimMem int64
+	// What the matched rows hand back and add, the engine's rule (Totals): a
+	// filtered call used to return the whole cluster's total next to one
+	// namespace's rows, and Kobi read it as that namespace's (Kobi Plans live
+	// test, 25-nov).
+	var reclaimCPU, reclaimMem, addCPU, addMem int64
 	managed := 0
 	for _, r := range rows {
 		// What the provider reconciles cannot be resized by anyone else: it
@@ -412,11 +413,14 @@ func summarizeRightSizing(res rightsizing.Result, namespace, severity string, li
 			managed++
 			continue
 		}
-		if r.CPU.State == rightsizing.Over {
-			reclaimCPU += r.CPU.Request - r.CPU.Suggest
-		}
-		if r.Mem.State == rightsizing.Over {
-			reclaimMem += r.Mem.Request - r.Mem.Suggest
+		pods := int64(r.Pods)
+		for _, c := range r.Containers {
+			cf, ca := rightsizing.RequestChange(c.CPU)
+			mf, ma := rightsizing.RequestChange(c.Mem)
+			reclaimCPU += cf * pods
+			reclaimMem += mf * pods
+			addCPU += ca * pods
+			addMem += ma * pods
 		}
 	}
 	out := map[string]interface{}{
@@ -425,7 +429,19 @@ func summarizeRightSizing(res rightsizing.Result, namespace, severity string, li
 			"cpu":    formatMilli(reclaimCPU),
 			"memory": formatBytes(reclaimMem),
 		},
-		"rules": "near-limit: P95 >= 80% of the limit (critical, raise the limit); over-provisioned: P95 < 50% of the request and above 50m / 100Mi (warning, lower the request); no-specs: usage with no request or limit (info). Suggestions add headroom over the 7-day P95: x1.2 for a request, x1.5 for a limit.",
+		"rules": "Each container is measured on the busiest pod of its workload over 7 days: the CPU P95 and the memory peak. near-limit: usage >= 80% of the limit (critical, raise the limit to usage x1.5); under: usage above the request (warning, raise the request); over-provisioned: usage under half the request (warning, lower the request, by half at most in one step); no-specs: usage with no request or limit (info). A new request is the CPU P95 x1.2 or the memory peak x1.15, never under 25m / 32Mi, and a change smaller than 50m / 100Mi per pod is not suggested.",
+		// Every value is one container in one pod: Kobi divided a workload
+		// total by the pods itself and disagreed with the plan (finding #115).
+		"valuesNote": "every value is per pod and per container, as a manifest sets it: a workload's total is the value times pods. Never divide or multiply them yourself to give a per-pod figure.",
+	}
+	if addCPU > 0 || addMem > 0 {
+		// Raising a request reserves more (P33): said apart from what is
+		// freed, never netted.
+		out["adds"] = map[string]string{
+			"cpu":    formatMilli(addCPU),
+			"memory": formatBytes(addMem),
+		}
+		out["addsNote"] = "requests the suggestions would raise because the workloads already use more than they reserve: the scheduler packs their nodes on numbers that are too small. Say it apart from what is freed; never net one against the other."
 	}
 	// What it frees is capacity, not money saved: freed requests sit idle on
 	// the same nodes until nodes or disks go (26-nov).
@@ -459,13 +475,22 @@ func summarizeRightSizing(res rightsizing.Result, namespace, severity string, li
 			"workload": r.Kind + " " + r.Namespace + "/" + r.Name,
 			"severity": string(r.Severity),
 			"reason":   r.Reason,
+			"pods":     r.Pods,
 		}
-		if c := findingRow(r.CPU, formatMilli); c != nil {
-			row["cpu"] = c
+		var containers []map[string]interface{}
+		for _, c := range r.Containers {
+			cr := map[string]interface{}{"container": c.Name}
+			if f := findingRow(c.CPU, formatMilli); f != nil {
+				cr["cpu"] = f
+			}
+			if f := findingRow(c.Mem, formatBytes); f != nil {
+				cr["memory"] = f
+			}
+			if len(cr) > 1 {
+				containers = append(containers, cr)
+			}
 		}
-		if m := findingRow(r.Mem, formatBytes); m != nil {
-			row["memory"] = m
-		}
+		row["containers"] = containers
 		if r.ManagedBy != "" {
 			row["managedBy"] = providerWords(r.ManagedBy)
 		}
@@ -506,11 +531,17 @@ func findingRow(f rightsizing.Finding, format func(int64) string) map[string]int
 		"request": format(f.Request),
 		"limit":   format(f.Limit),
 	}
-	switch f.State {
-	case rightsizing.Over:
-		row["suggestedRequest"] = format(f.Suggest)
-	case rightsizing.NearLimit:
-		row["suggestedLimit"] = format(f.Suggest)
+	if f.Peak > 0 {
+		row["peak"] = format(f.Peak)
+	}
+	if f.SuggestRequest > 0 {
+		row["suggestedRequest"] = format(f.SuggestRequest)
+	}
+	if f.SuggestLimit > 0 {
+		row["suggestedLimit"] = format(f.SuggestLimit)
+	}
+	if f.Capped {
+		row["capped"] = "held to half the request in one step; a later plan, once this one is verified, can go further"
 	}
 	return row
 }

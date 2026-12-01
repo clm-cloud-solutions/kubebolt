@@ -8,6 +8,36 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Right-sizing no longer recommends values under what workloads use.** A plan
+  reviewed against 30 days of usage held its measurements, but its rules cut
+  too far: values under a pod's own P95 or peak, a memory request cut to 10Mi,
+  near-limit and under-requested workloads not flagged.
+  - Each container is measured on the busiest pod of its workload: its CPU P95
+    and its memory peak over 7 days. The engine used to sum every pod and divide
+    afterwards, so a DaemonSet got its pods' average, and a pod with two
+    containers was left out. Every value is per pod and per container, the same
+    in Capacity, Cost, Kobi and Plans.
+  - A memory request covers the peak + 15 %, CPU stays at P95 × 1.2, rounded up
+    (never to the nearest), never under 25m / 32Mi. One step lowers a request by
+    half at most.
+  - A request the pods already exceed is raised, in the engine, the screens and
+    the plans (medium risk). A right-sizing plan fits requests both ways and may
+    reserve more than it frees: the plan's view, the plans list and Kobi's card
+    show what it frees and what it adds side by side, never netted, and a plan
+    that reserves more no longer invites a consolidation plan. Kobi presents it
+    the same way.
+  - Capacity's right-sizing list shows one pod's values as a manifest takes them
+    («Memory request 64 → 250 Mi»), limits included; its tooltip explains each
+    value and gives the total over the pods. A plan step's total says over how
+    many pods, and memory reads in Mi and Gi everywhere.
+  - A workload with no request or limit is still not a plan step (a step needs a
+    value to roll back to), but its exclusion now gives the first values the
+    engine suggests instead of saying it has none.
+  - Near-limit is usage at 80 % of the limit, per pod: it used to also need the
+    usage within 100Mi of the limit, summed over the pods.
+  - An Argo CD label naming an Application the cluster does not have no longer
+    makes Argo CD the owner: the next marker decides, with a note in the plan.
+
 - **Plans, the insight history and Kobi name a cluster no agent connects.** A
   cluster's name was read only under its agent context, so the cluster a Helm
   install runs in, or a kubeconfig context, showed by its UID. It now shows

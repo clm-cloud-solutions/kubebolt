@@ -7,6 +7,8 @@ import {
   expiresIn,
   freedUnits,
   historyWords,
+  raises,
+  reservesMore,
   ownerWords,
   applyWhere,
   baselineWords,
@@ -48,14 +50,20 @@ describe('kobiPlans words', () => {
 
   it('names only what a step frees', () => {
     expect(freedUnits({ cpuMilli: 330, memBytes: 0, money: null })).toBe('330m CPU')
-    expect(freedUnits({ cpuMilli: 90, memBytes: 120 * 1024 * 1024, money: null })).toBe('90m CPU · 120 MiB memory')
-    expect(freedUnits({ cpuMilli: 1500, memBytes: 3 * 1024 ** 3, money: null })).toBe('1.5 cores CPU · 3 GiB memory')
+    expect(freedUnits({ cpuMilli: 90, memBytes: 120 * 1024 * 1024, money: null })).toBe('90m CPU · 120 Mi memory')
+    expect(freedUnits({ cpuMilli: 1500, memBytes: 3 * 1024 ** 3, money: null })).toBe('1.5 cores CPU · 3 Gi memory')
     expect(freedUnits({ cpuMilli: 0, memBytes: 0, money: null })).toBeNull()
   })
 
   it('says the window and, for a younger cluster, how much data it covers', () => {
-    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('P95 of the last 7 days')
-    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 3.1, lowConfidence: false, computedAt: '' } })).toMatch(/^P95 of the last 7 days \(3.1 days of data\)$/)
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('CPU P95 and memory peak of the last 7 days')
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 3.1, lowConfidence: false, computedAt: '' } })).toMatch(/^CPU P95 and memory peak of the last 7 days \(3.1 days of data\)$/)
+    expect(historyWords({ engine: { name: 'node-shape', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('P95 of the last 7 days')
+  })
+
+  it('keeps the P95 wording for a right-sizing plan made before memory was sized from the peak', () => {
+    const old = { evidence: { pods: 2 } } as never
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' }, steps: [old] })).toBe('P95 of the last 7 days')
   })
 
   it('says the scope', () => {
@@ -173,9 +181,9 @@ describe('kobiPlans words', () => {
     // Both units freed: CPU is the figure, memory rides in the description,
     // never the whole phrase as the figure (it wrapped onto two lines).
     const both = observedImpact({ ...base, impact: { estimated: { cpuMilli: 150, memBytes: 0, money: null }, observed: { ...observed, cpuMilliFreed: 150, memBytesFreed: 100 * 2 ** 20, allocatedCost: undefined } } })
-    expect([both.value, both.unit, both.description, both.highlight]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 MiB memory', '100 MiB memory'])
+    expect([both.value, both.unit, both.description, both.highlight]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 Mi memory', '100 Mi memory'])
     const withCost = observedImpact({ ...base, impact: { estimated: { cpuMilli: 150, memBytes: 0, money: null }, observed: { ...observed, cpuMilliFreed: 150, memBytesFreed: 100 * 2 ** 20 } } })
-    expect([withCost.value, withCost.unit, withCost.description]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 MiB memory, idle while the nodes stay'])
+    expect([withCost.value, withCost.unit, withCost.description]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 Mi memory, idle while the nodes stay'])
   })
 
   // The «capacity it frees» chart: today's requests of the plan's workloads,
@@ -202,5 +210,21 @@ describe('blockWords', () => {
     expect(blockWords({ node: 'node-2', reason: 'unsimulated_rules', pod: 'shop/api-1', owner: 'shop/api' })).toBe(
       'shop/api has scheduling rules the plan does not simulate (pod affinity, a hard topology spread or anti-affinity across zones), so it keeps node-2',
     )
+  })
+})
+
+// Finding #115: a right-sizing plan may reserve more than it frees.
+describe('reservesMore', () => {
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  it('compares the list prices when both sides have one', () => {
+    expect(reservesMore({ estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) }, adds: { cpuMilli: 680, memBytes: 0, money: eur(19.45) } })).toBe(true)
+    expect(reservesMore({ estimated: { cpuMilli: 900, memBytes: 0, money: eur(20) }, adds: { cpuMilli: 100, memBytes: 0, money: eur(2) } })).toBe(false)
+  })
+  it('compares both units without prices, and is false with nothing raised', () => {
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 0, money: null }, adds: { cpuMilli: 200, memBytes: 0, money: null } })).toBe(true)
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 512, money: null }, adds: { cpuMilli: 200, memBytes: 0, money: null } })).toBe(false)
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 0, money: null } })).toBe(false)
+    expect(raises({ adds: { cpuMilli: 0, memBytes: 0, money: null } })).toBe(false)
+    expect(raises({ adds: { cpuMilli: 10, memBytes: 0, money: null } })).toBe(true)
   })
 })

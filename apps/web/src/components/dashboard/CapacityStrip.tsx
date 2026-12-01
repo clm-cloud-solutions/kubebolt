@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/services/api'
-import { useRightSizing, rightSizingState, collectedLabel, historyNeededLabel, historySpanLabel, RIGHT_SIZING_ERROR_COPY } from '@/hooks/useRightSizing'
+import { useRightSizing, rightSizingState, recChange, collectedLabel, historyNeededLabel, historySpanLabel, RIGHT_SIZING_ERROR_COPY } from '@/hooks/useRightSizing'
 import { useCostAvailable } from '@/hooks/useCostAvailable'
 import { useNodeRates, estimateMonthlySavings } from '@/hooks/useClusterCost'
 import { formatCPU, formatMemory, formatMoney } from '@/utils/formatters'
@@ -155,8 +155,8 @@ export function CapacityStrip({ rangeMinutes, installed, overview }: Props) {
   const byCpu = totals.reclaimCpuMilli > 0
   const reclaimRows = recs
     .map((r) => {
-      const f = byCpu ? r.cpu : r.mem
-      return { name: r.name, value: f.state === 'over' ? Math.max(0, f.request - f.suggest) : 0 }
+      const c = recChange(r)
+      return { name: r.name, value: byCpu ? c.freedCpu : c.freedMem }
     })
     .filter((r) => r.value > 0)
     .sort((a, b) => b.value - a.value)
@@ -327,14 +327,15 @@ export function CapacityStrip({ rangeMinutes, installed, overview }: Props) {
         }
         info={
           <>
-            <TooltipHeader right="P95 over 7d">Rightsizing opportunity</TooltipHeader>
+            <TooltipHeader right="7 days · busiest pod">Rightsizing opportunity</TooltipHeader>
             <TooltipRow color="#22d68a" label="Shows" value="reclaimable capacity" />
             <TooltipNote>
               Total CPU / memory you could hand back by applying the recommendations
-              below — the sum of (request − suggested request) across over-provisioned
-              workloads. Suggestions come from each workload's P95 usage over 7 days plus
-              headroom. When OpenCost cost rates are present, the sentence prices this
-              into ≈$/mo; otherwise it's reported as cores / GiB.
+              below — (request − suggested request) × pods across over-provisioned
+              workloads. Each container is measured on its busiest pod over 7 days (CPU at
+              its P95, memory at its peak), plus headroom, and a request drops by half at
+              most in one step. When OpenCost cost rates are present, the sentence prices
+              this into ≈$/mo; otherwise it's reported as cores / GiB.
             </TooltipNote>
           </>
         }

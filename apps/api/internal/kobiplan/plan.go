@@ -175,8 +175,12 @@ type Observed struct {
 // An object rather than a savings figure: a security plan closes findings and
 // saves no money, and those fields arrive here without a migration.
 type Impact struct {
-	Estimated Savings   `json:"estimated"`
-	Observed  *Observed `json:"observed"`
+	Estimated Savings `json:"estimated"`
+	// Adds is what raising requests under their usage reserves (P33,
+	// finding #115), kept apart from what the plan frees: one is never
+	// netted against the other. Nil when nothing rises.
+	Adds     *Savings  `json:"adds,omitempty"`
+	Observed *Observed `json:"observed"`
 }
 
 // Baseline is captured at the first export and never changes after (P20).
@@ -248,6 +252,9 @@ type Owner struct {
 	// Helm release's namespace (meta.helm.sh/release-namespace), which a
 	// helm command needs.
 	Namespace string `json:"namespace,omitempty"`
+	// Note is what the person should know about how the owner was decided:
+	// a marker that named another owner and did not hold (finding #115).
+	Note string `json:"note,omitempty"`
 }
 
 // Target is the object a step changes or an exclusion names. Type is the

@@ -23,6 +23,9 @@ export interface PlanOwner {
   ref?: string
   // The owner's namespace when it is not the workload's (a Helm release's).
   namespace?: string
+  // How the owner was decided when a marker did not hold: an Argo CD label
+  // naming an application the cluster does not have (finding #115).
+  note?: string
 }
 
 export interface PlanTarget {
@@ -61,11 +64,18 @@ export interface PlanBaseline {
   clusterCostCovers?: 'bill'
 }
 
+// One resource's findings, per pod (finding #115): the CPU P95 and the memory
+// peak of the busiest pod, and the new request and limit. A plan from before
+// kept the workload's total P95 and one suggest.
 export interface PlanFinding {
   state: string
   request: number
   limit: number
   p95: number
+  peak?: number
+  suggestRequest?: number
+  suggestLimit?: number
+  capped?: boolean
   suggest?: number
 }
 
@@ -157,6 +167,8 @@ export interface PlanStep {
   evidence?: {
     cpu?: PlanFinding
     mem?: PlanFinding
+    // Each container's findings, per pod (finding #115).
+    containers?: { name: string; cpu: PlanFinding; mem: PlanFinding }[]
     pods?: number
     podsStableInWindow?: boolean
     // The admission webhooks its pods serve (plans-13).
@@ -173,7 +185,9 @@ export interface PlanStep {
   imposed: boolean
   // The engine's values, kept when the person applied others (plans-15).
   engineParams?: PlanSetResources
-  impact: { estimated: PlanSavings; observed: PlanObserved | null }
+  // adds: what raising requests under their usage reserves, apart from what
+  // is freed (P33, finding #115).
+  impact: { estimated: PlanSavings; adds?: PlanSavings | null; observed: PlanObserved | null }
   baseline?: PlanBaseline | null
   provenance?: string
   status: 'pending' | 'applied' | 'verified' | 'expired'
@@ -219,7 +233,7 @@ export interface KobiPlan {
     lowConfidence: boolean
     computedAt: string
   }
-  impact: { estimated: PlanSavings; observed: PlanObserved | null }
+  impact: { estimated: PlanSavings; adds?: PlanSavings | null; observed: PlanObserved | null }
   baseline: PlanBaseline | null
   steps: PlanStep[]
   excluded: PlanExclusion[]
@@ -287,6 +301,9 @@ export interface KobiPlanSummary {
   expiresAt: string
   createdBy?: string
   estimated: PlanSavings
+  // What raising requests under their usage reserves (finding #115), apart
+  // from what is freed; absent when the plan raises nothing.
+  adds?: PlanSavings | null
   stepCount: number
   /** Steps already made in the cluster (applied or verified). */
   appliedCount: number

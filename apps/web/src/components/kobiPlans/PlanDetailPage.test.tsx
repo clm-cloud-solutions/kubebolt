@@ -57,6 +57,40 @@ beforeEach(() => {
 })
 
 describe('PlanDetailPage', () => {
+  // Finding #115: a right-sizing plan fits requests both ways. One that
+  // reserves more than it frees says both at the same size, never netted, and
+  // does not invite a consolidation it leaves no room for.
+  it('heads a plan that raises requests with what it frees and what it reserves more', async () => {
+    const mi = 1024 * 1024
+    const base = kyvernoPlan()
+    const step = {
+      ...base.steps[0],
+      params: { containers: [{ container: 'kyverno', requests: { cpu: '80m', memory: '250Mi' } }] },
+      before: { containers: [{ container: 'kyverno', requests: { cpu: '10m', memory: '64Mi' } }] },
+      evidence: { ...base.steps[0].evidence, pods: 8 },
+      impact: {
+        estimated: { cpuMilli: 0, memBytes: 0, money: { monthly: 0, currency: 'eur', source: 'opencost' } },
+        adds: { cpuMilli: 560, memBytes: 1488 * mi, money: { monthly: 15.73, currency: 'eur', source: 'opencost' } },
+        observed: null,
+      },
+    }
+    getPlan.mockResolvedValue(
+      kyvernoPlan({
+        impact: {
+          estimated: { cpuMilli: 150, memBytes: 0, money: { monthly: 3.12, currency: 'eur', source: 'opencost' } },
+          adds: { cpuMilli: 680, memBytes: 1935 * mi, money: { monthly: 19.45, currency: 'eur', source: 'opencost' } },
+          observed: null,
+        },
+        steps: [step as never],
+      }),
+    )
+    renderPage()
+    expect(await screen.findByText('capacity it frees and reserves more, at list prices')).toBeTruthy()
+    expect(screen.getByText(/frees 150m CPU · adds 680m CPU · 1\.89 Gi memory/)).toBeTruthy()
+    expect(screen.getByText(/adds .*15\.73\/month \(560m CPU · 1\.45 Gi memory\) · over 8 pods/)).toBeTruthy()
+    expect(screen.queryByText('Ask Kobi for a consolidation plan')).toBeNull()
+  })
+
   it('verifies an exported plan now, and shows each check\'s outcome and what failed', async () => {
     const plan = kyvernoPlan()
     const appliedAt = new Date(Date.now() - 2 * 86_400_000).toISOString()

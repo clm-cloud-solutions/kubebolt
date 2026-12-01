@@ -56,6 +56,7 @@ const RISK_REASON: Record<string, string> = {
   admission_webhook: 'serves an admission webhook that fails closed',
   qos_change: 'the pod stops being Guaranteed',
   lowers_memory_request: 'less memory reserved',
+  raises_request: 'reserves more: new pods may wait for room',
   daemonset: 'a DaemonSet: every node restarts',
   statefulset: 'a StatefulSet: pods restart in order',
   low_confidence: 'under two days of history',
@@ -134,11 +135,13 @@ export function formatCpuMilli(m: number): string {
   return `${Math.round(m)}m`
 }
 
-// formatMemBytes writes bytes in binary units.
+// formatMemBytes writes bytes in binary units, the way a request is written
+// (Mi, Gi: the same units as the step's values and the Capacity screen); from
+// a Gi up, to two decimals, never a four-digit Mi.
 export function formatMemBytes(b: number): string {
   const mi = b / (1024 * 1024)
-  if (mi >= 1024) return `${(mi / 1024).toFixed(2).replace(/\.?0+$/, '')} GiB`
-  return `${Math.round(mi)} MiB`
+  if (mi >= 1024) return `${(mi / 1024).toFixed(2).replace(/\.?0+$/, '')} Gi`
+  return `${Math.round(mi)} Mi`
 }
 
 // formatPlanMoney writes the plan's amount as it is stored, in its currency.
@@ -160,15 +163,40 @@ export function signedPlanMoney(change: number, currency: string): string {
   return change < 0 ? `${MINUS}${text}` : `+\u2060${text}`
 }
 
-// freedUnits names only what is freed: «330m CPU», «120 MiB memory», both, or
+// freedUnits names only what is freed: «330m CPU», «120 Mi memory», both, or
 // null when nothing is (a raised limit).
+// addedWords says what raising requests under their usage reserves (P33,
+// finding #115): money at list prices when priced, the units otherwise.
+export function addedWords(s?: PlanSavings | null): string | null {
+  if (!s) return null
+  const units = freedParts(s).join(' · ')
+  if (!units) return null
+  return s.money ? `adds ${formatPlanMoney(s.money.monthly, s.money.currency)}/month (${units})` : `adds ${units}`
+}
+
+// reservesMore: the plan raises requests by more than it lowers them (finding
+// #115) — by the list price when both sides have one, else in both units. A
+// right-sizing plan may: it fits requests to usage, both ways.
+export function reservesMore(impact: { estimated: PlanSavings; adds?: PlanSavings | null }): boolean {
+  const a = impact.adds
+  if (!a) return false
+  const e = impact.estimated
+  if (a.money && e.money) return a.money.monthly > e.money.monthly
+  return a.cpuMilli >= e.cpuMilli && a.memBytes >= e.memBytes && (a.cpuMilli > e.cpuMilli || a.memBytes > e.memBytes)
+}
+
+// raises: the plan raises any request at all.
+export function raises(impact: { adds?: PlanSavings | null }): boolean {
+  return !!impact.adds && (impact.adds.cpuMilli > 0 || impact.adds.memBytes > 0)
+}
+
 export function freedUnits(s: PlanSavings): string | null {
   const parts = freedParts(s)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
 // freedParts is the same, one unit per entry: a narrow cell breaks between
-// them, never inside «100 MiB».
+// them, never inside «100 Mi».
 export function freedParts(s: PlanSavings): string[] {
   const parts: string[] = []
   if (s.cpuMilli > 0) parts.push(`${formatCpuMilli(s.cpuMilli)} CPU`)
@@ -176,11 +204,15 @@ export function freedParts(s: PlanSavings): string[] {
   return parts
 }
 
-// historyWords: «P95 of the last 7 days», and how much of it the data covers
-// when the cluster is younger (a fact, never a warning).
-export function historyWords(plan: Pick<KobiPlanView, 'engine'>): string {
+// historyWords: «CPU P95 and memory peak of the last 7 days» for a right-sizing
+// plan (finding #115: memory is sized from the peak), «P95 of the last 7 days»
+// for the other engines and for a right-sizing plan made before, whose steps
+// carry no per-container evidence; and how much of it the data covers when the
+// cluster is younger (a fact, never a warning).
+export function historyWords(plan: Pick<KobiPlanView, 'engine'> & Partial<Pick<KobiPlanView, 'steps'>>): string {
   const days = plan.engine.windowDays
-  const base = 'P95 of the last 7 days'
+  const before115 = !!plan.steps?.length && plan.steps.every((s) => !s.evidence?.containers?.length)
+  const base = plan.engine.name === 'rightsizing' && !before115 ? 'CPU P95 and memory peak of the last 7 days' : 'P95 of the last 7 days'
   if (days === undefined || days >= 7) return base
   return `${base} (${days.toLocaleString(undefined, { maximumFractionDigits: 1 })} days of data)`
 }
@@ -271,7 +303,17 @@ export function editableValues(step: Pick<PlanStep, 'params' | 'engineParams' | 
   const engine = new Map((step.engineParams?.containers ?? []).map((c) => [`${c.container}|${!!c.initContainer}`, c]))
   const before = new Map((step.before?.containers ?? []).map((c) => [`${c.container}|${!!c.initContainer}`, c]))
   const pods = step.evidence?.pods ?? 0
-  const floor = (res: 'cpu' | 'memory'): string | undefined => {
+  const measured = new Map((step.evidence?.containers ?? []).map((c) => [c.name, c]))
+  // What the engine measured per pod for the container: the CPU P95, the
+  // memory peak (finding #115). A plan from before kept the workload's total
+  // P95, divided by its pods.
+  const floor = (container: string, res: 'cpu' | 'memory'): string | undefined => {
+    const c = measured.get(container)
+    if (c) {
+      const v = res === 'cpu' ? c.cpu?.p95 : c.mem?.peak || c.mem?.p95
+      if (!v) return undefined
+      return res === 'cpu' ? `${Math.ceil(v)}m` : `${Math.ceil(v / (1024 * 1024))}Mi`
+    }
     const p95 = res === 'cpu' ? step.evidence?.cpu?.p95 : step.evidence?.mem?.p95
     if (!p95 || pods < 1) return undefined
     return res === 'cpu' ? `${Math.ceil(p95 / pods)}m` : `${Math.ceil(p95 / pods / (1024 * 1024))}Mi`
@@ -292,7 +334,7 @@ export function editableValues(step: Pick<PlanStep, 'params' | 'engineParams' | 
           res,
           value,
           engine: eng?.[field]?.[res],
-          floor: floor(res),
+          floor: floor(c.container, res),
           today: was?.[field]?.[res],
         })
       }

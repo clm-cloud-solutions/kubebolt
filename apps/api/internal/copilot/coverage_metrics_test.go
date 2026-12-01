@@ -137,13 +137,14 @@ func TestRightSizing_CollectingSaysOnlyThat(t *testing.T) {
 
 func TestRightSizing_ReadableUnitsAndInsufficientHistory(t *testing.T) {
 	days := 1.2
+	cpu := rightsizing.Finding{Request: 2000, P95: 150, State: rightsizing.Over, SuggestRequest: 1000, Capped: true}
+	mem := rightsizing.Finding{Request: 512 * 1024 * 1024, P95: 100 * 1024 * 1024, Peak: 120 * 1024 * 1024, State: rightsizing.OK}
 	res := rightsizing.Result{
 		Recs: []rightsizing.Recommendation{{
 			Namespace: "shop", Kind: "Deployment", Name: "api", Severity: rightsizing.Warning, Reason: "CPU over-provisioned",
-			CPU: rightsizing.Finding{Request: 2000, P95: 150, State: rightsizing.Over, Suggest: 180},
-			Mem: rightsizing.Finding{Request: 512 * 1024 * 1024, P95: 100 * 1024 * 1024, State: rightsizing.OK},
+			Pods: 2, CPU: cpu, Mem: mem, Containers: []rightsizing.ContainerRec{{Name: "api", CPU: cpu, Mem: mem}},
 		}},
-		Totals:              rightsizing.Totals{Count: 1, ReclaimCPUMilli: 1820},
+		Totals:              rightsizing.Totals{Count: 1, ReclaimCPUMilli: 2000},
 		WindowDays:          &days,
 		InsufficientHistory: true,
 	}
@@ -153,15 +154,23 @@ func TestRightSizing_ReadableUnitsAndInsufficientHistory(t *testing.T) {
 	b, _ := json.Marshal(summarizeRightSizing(res, "", "", defaultRightSizingRows))
 	_ = json.Unmarshal(b, &payload)
 	row := payload["recommendations"].([]any)[0].(map[string]any)
-	cpu := row["cpu"].(map[string]any)
-	if cpu["request"] != "2" || cpu["suggestedRequest"] != "180m" || cpu["p95"] != "150m" {
-		t.Errorf("cpu row = %v", cpu)
+	if row["pods"] != float64(2) {
+		t.Errorf("pods = %v", row["pods"])
 	}
-	if _, ok := row["memory"]; ok {
+	c := row["containers"].([]any)[0].(map[string]any)
+	cpuRow := c["cpu"].(map[string]any)
+	if c["container"] != "api" || cpuRow["request"] != "2" || cpuRow["suggestedRequest"] != "1" || cpuRow["p95"] != "150m" || cpuRow["capped"] == nil {
+		t.Errorf("cpu row = %v", c)
+	}
+	if _, ok := c["memory"]; ok {
 		t.Error("a resource in state ok must not add a row")
 	}
-	if payload["insufficientHistory"] != true || payload["reclaimable"].(map[string]any)["cpu"] != "1820m" {
+	// Per pod (1000m freed) times 2 pods.
+	if payload["insufficientHistory"] != true || payload["reclaimable"].(map[string]any)["cpu"] != "2" {
 		t.Errorf("payload = %v", payload)
+	}
+	if payload["valuesNote"] == nil || payload["adds"] != nil {
+		t.Errorf("valuesNote %v adds %v", payload["valuesNote"], payload["adds"])
 	}
 }
 
@@ -200,8 +209,9 @@ func TestQueryMetrics_CautionsWhenARepublishedFamilyIsReadTwice(t *testing.T) {
 func TestRightSizing_ReclaimableFollowsTheFilter(t *testing.T) {
 	days := 3.1
 	over := func(ns, name string, request, suggest int64) rightsizing.Recommendation {
+		f := rightsizing.Finding{Request: request, P95: suggest - 2, State: rightsizing.Over, SuggestRequest: suggest}
 		return rightsizing.Recommendation{Namespace: ns, Kind: "Deployment", Name: name, Severity: rightsizing.Warning,
-			CPU: rightsizing.Finding{Request: request, P95: suggest - 2, State: rightsizing.Over, Suggest: suggest}}
+			Pods: 1, CPU: f, Containers: []rightsizing.ContainerRec{{Name: "c", CPU: f}}}
 	}
 	res := rightsizing.Result{
 		Recs:       []rightsizing.Recommendation{over("kyverno", "a", 100, 10), over("kyverno", "b", 100, 30), over("kube-system", "coredns", 200, 60)},
@@ -222,12 +232,42 @@ func TestRightSizing_ReclaimableFollowsTheFilter(t *testing.T) {
 	}
 }
 
+// A request under its usage is raised, and what that reserves is said apart
+// from what is freed, over every pod (P33, finding #115).
+func TestRightSizing_AddsApartFromReclaim(t *testing.T) {
+	days := 3.0
+	under := rightsizing.Finding{Request: 256 << 20, P95: 600 << 20, Peak: 669 << 20, State: rightsizing.Under, SuggestRequest: 780 << 20}
+	freed := rightsizing.Finding{Request: 500, P95: 10, State: rightsizing.Over, SuggestRequest: 250, Capped: true}
+	res := rightsizing.Result{WindowDays: &days, Recs: []rightsizing.Recommendation{
+		{Namespace: "login", Kind: "Deployment", Name: "keycloak", Severity: rightsizing.Warning, Pods: 2,
+			Mem: under, Containers: []rightsizing.ContainerRec{{Name: "keycloak", Mem: under}}},
+		{Namespace: "shop", Kind: "Deployment", Name: "web", Severity: rightsizing.Warning, Pods: 3,
+			CPU: freed, Containers: []rightsizing.ContainerRec{{Name: "web", CPU: freed}}},
+	}}
+	var payload map[string]any
+	b, _ := json.Marshal(summarizeRightSizing(res, "", "", defaultRightSizingRows))
+	_ = json.Unmarshal(b, &payload)
+	if got := payload["reclaimable"].(map[string]any)["cpu"]; got != "750m" {
+		t.Errorf("reclaimable = %v, want 750m", got)
+	}
+	adds, _ := payload["adds"].(map[string]any)
+	if adds["memory"] != "1048Mi" || adds["cpu"] != "0" || payload["addsNote"] == nil {
+		t.Errorf("adds = %v note %v", payload["adds"], payload["addsNote"])
+	}
+	row := payload["recommendations"].([]any)[0].(map[string]any)
+	m := row["containers"].([]any)[0].(map[string]any)["memory"].(map[string]any)
+	if m["state"] != "under" || m["peak"] != "669Mi" || m["suggestedRequest"] != "780Mi" {
+		t.Errorf("memory row = %v", m)
+	}
+}
+
 // A workload the provider reconciles is named as such and is not reclaimable
 // (P17, plans-12): nobody but the provider can resize it.
 func TestRightSizing_ProviderManagedIsNotReclaimable(t *testing.T) {
 	over := func(ns, name string, request, suggest int64, managedBy string) rightsizing.Recommendation {
+		f := rightsizing.Finding{Request: request, P95: suggest - 2, State: rightsizing.Over, SuggestRequest: suggest}
 		return rightsizing.Recommendation{Namespace: ns, Kind: "DaemonSet", Name: name, Severity: rightsizing.Warning, ManagedBy: managedBy,
-			CPU: rightsizing.Finding{Request: request, P95: suggest - 2, State: rightsizing.Over, Suggest: suggest}}
+			Pods: 1, CPU: f, Containers: []rightsizing.ContainerRec{{Name: "c", CPU: f}}}
 	}
 	res := rightsizing.Result{Recs: []rightsizing.Recommendation{over("kube-system", "azure-cns", 400, 30, "aks"), over("shop", "web", 200, 60, "")}}
 	var payload map[string]any

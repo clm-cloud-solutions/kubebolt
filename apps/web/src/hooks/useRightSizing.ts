@@ -11,28 +11,45 @@ import type { ClusterOverview } from '@/types/kubernetes'
 // strip and panel, the Overview efficiency band, and the Cost page. They all
 // share this queryKey, so they dedupe into one request.
 //
-// Rules (per resource, CPU and memory independently) — documented in full in
-// the Go package:
-//   1. NEAR-LIMIT  P95 ≥ 0.8 × limit (and within 50m / 100Mi of it) → critical
-//   2. OVER-PROV   P95 < 0.5 × request, gap above 50m / 100Mi       → warning
-//   3. NO-SPECS    no request, no limit, usage above the floor       → info
+// Each container is measured on the busiest pod of its workload over 7 days:
+// the CPU P95 and the memory peak (finding #115). Every value is per pod; a
+// total is the value × pods. Rules (per container, CPU and memory
+// independently) — documented in full in the Go package:
+//   1. NEAR-LIMIT  usage ≥ 0.8 × limit                           → critical
+//   2. UNDER       usage above the request                       → warning
+//   3. OVER-PROV   usage < 0.5 × request (cut by half at most)   → warning
+//   4. NO-SPECS    no request, no limit, usage above the floor   → info
+// A change smaller than 50m / 100Mi per pod is not suggested.
 //
 // NOTE on money: the totals are reclaimable cores/bytes, not $/mo. Currency
 // needs per-node pricing (OpenCost; useClusterCost converts).
 
 export type Severity = 'critical' | 'warning' | 'info'
-export type ResourceState = 'over' | 'near-limit' | 'no-specs' | 'ok'
+export type ResourceState = 'near-limit' | 'under' | 'over' | 'no-specs' | 'ok'
 
+// One resource of one container in one pod, or of the whole pod (the
+// containers added up). CPU in millicores, memory in bytes.
 export interface ResourceFinding {
   request: number
   limit: number
   p95: number
-  // 'over' | 'near-limit' | 'no-specs' | 'ok'
+  // The most the busiest pod used in the window; memory only.
+  peak?: number
+  // The most urgent state when more than one applies (near-limit and under).
   state: ResourceState
-  // Recommended new value when state is over/near-limit; 0 otherwise.
-  // For 'over' it's the suggested request; for 'near-limit' the
-  // suggested limit.
-  suggest: number
+  // The new request (under, over, no-specs) and the new limit (near-limit);
+  // absent when that value stays.
+  suggestRequest?: number
+  suggestLimit?: number
+  // The usage would allow less, and the cut was held to half the request:
+  // a later plan can go further.
+  capped?: boolean
+}
+
+export interface ContainerRecommendation {
+  name: string
+  cpu: ResourceFinding
+  mem: ResourceFinding
 }
 
 export interface Recommendation {
@@ -41,23 +58,126 @@ export interface Recommendation {
   name: string
   severity: Severity
   reason: string
-  // CPU values are in millicores; memory in bytes.
+  // How many pods the workload runs: every value is per pod.
+  pods: number
+  // One pod's containers added up.
   cpu: ResourceFinding
   mem: ResourceFinding
+  containers: ContainerRecommendation[]
   // The cloud provider that reconciles the workload (aks, eks, gke,
-  // addon-manager): nobody else can resize it, so its saving is not in the
+  // addon-manager): nobody else can resize it, so its change is not in the
   // totals (P17, plans-12).
   managedBy?: string
 }
 
 export interface RightSizingTotals {
   count: number
-  // Σ(request − suggested request) across over-provisioned findings —
-  // what the cluster could hand back by applying the recommendations. The
-  // provider's workloads are left out (providerManaged counts them).
+  // What lowering the over-provisioned requests hands back, over every pod.
+  // The provider's workloads are left out (providerManaged counts them).
   reclaimCpuMilli: number
   reclaimMemBytes: number
+  // What raising the requests under their usage reserves, apart (P33).
+  addCpuMilli?: number
+  addMemBytes?: number
   providerManaged?: number
+}
+
+// requestChange is what one finding's new request hands back (over) or adds
+// (under), per pod — the Go engine's RequestChange.
+export function requestChange(f: ResourceFinding): { freed: number; added: number } {
+  const sug = f.suggestRequest ?? 0
+  if (f.state === 'over') return { freed: f.request - sug, added: 0 }
+  if (f.state === 'under' || (f.state === 'near-limit' && f.request > 0 && sug > f.request)) {
+    return { freed: 0, added: sug - f.request }
+  }
+  return { freed: 0, added: 0 }
+}
+
+// recChange is what a recommendation frees and adds over every pod and
+// container: CPU in millicores, memory in bytes.
+export function recChange(rec: Recommendation): {
+  freedCpu: number; freedMem: number; addedCpu: number; addedMem: number
+} {
+  const out = { freedCpu: 0, freedMem: 0, addedCpu: 0, addedMem: 0 }
+  const pods = rec.pods || 1
+  for (const c of rec.containers ?? []) {
+    const cpu = requestChange(c.cpu)
+    const mem = requestChange(c.mem)
+    out.freedCpu += cpu.freed * pods
+    out.freedMem += mem.freed * pods
+    out.addedCpu += cpu.added * pods
+    out.addedMem += mem.added * pods
+  }
+  return out
+}
+
+// One value a recommendation changes in one pod: a request or a limit of one
+// container. The panel's row shows these for a single pod, the values a
+// manifest takes; its tooltip says why and what they add up to.
+export interface ValueChange {
+  // The container's name when the pod has several; absent with one.
+  container?: string
+  resource: 'cpu' | 'memory'
+  field: 'request' | 'limit'
+  // 0 when nothing is set yet.
+  from: number
+  to: number
+}
+
+export function valueChanges(rec: Recommendation): ValueChange[] {
+  const containers = rec.containers?.length ? rec.containers : [{ name: '', cpu: rec.cpu, mem: rec.mem }]
+  const many = containers.length > 1
+  const out: ValueChange[] = []
+  for (const c of containers) {
+    const container = many ? c.name : undefined
+    for (const [resource, f] of [['cpu', c.cpu], ['memory', c.mem]] as const) {
+      if (f.suggestRequest && f.suggestRequest !== f.request) {
+        out.push({ container, resource, field: 'request', from: f.request, to: f.suggestRequest })
+      }
+      if (f.suggestLimit && f.suggestLimit !== f.limit) {
+        out.push({ container, resource, field: 'limit', from: f.limit, to: f.suggestLimit })
+      }
+    }
+  }
+  return out
+}
+
+const MI = 1024 * 1024
+
+function trimmed(v: number, digits: number): string {
+  return String(Number(v.toFixed(digits)))
+}
+
+// formatQuantity writes a request or a limit under a Gi exactly, as a manifest
+// holds it (80m, 64 Mi), and a measured usage to one decimal (210.9 Mi). From a
+// Gi up memory reads in Gi to two decimals (1090 Mi → 1.06 Gi), and CPU from a
+// core up in cores (1.25 cores): a four-digit Mi is hard to read at a glance.
+export function formatQuantity(resource: 'cpu' | 'memory', v: number): string {
+  if (resource === 'cpu') {
+    if (v >= 1000) return `${trimmed(v / 1000, 2)} cores`
+    return `${trimmed(v, v < 10 ? 1 : 0)}m`
+  }
+  const mi = v / MI
+  if (mi >= 1024) return `${trimmed(mi / 1024, 2)} Gi`
+  if (Number.isInteger(mi)) return `${mi} Mi`
+  if (mi >= 1) return `${trimmed(mi, 1)} Mi`
+  return `${trimmed(v / 1024, 0)} Ki`
+}
+
+// transitionWords: «64 → 250 Mi», «10 → 80m», «512 Mi → 2 Gi», «none → 80m».
+// The unit is written once when both sides share it.
+export function transitionWords(resource: 'cpu' | 'memory', from: number, to: number): string {
+  const after = formatQuantity(resource, to)
+  if (!from) return `none → ${after}`
+  const before = formatQuantity(resource, from)
+  const num = (s: string) => s.match(/^[\d.]+/)?.[0] ?? s
+  const unit = (s: string) => s.slice(num(s).length).trim()
+  return unit(before) === unit(after) ? `${num(before)} → ${after}` : `${before} → ${after}`
+}
+
+// changeLabel: «CPU request», «Memory limit».
+export function changeLabel(c: Pick<ValueChange, 'resource' | 'field'>): string {
+  return `${c.resource === 'cpu' ? 'CPU' : 'Memory'} ${c.field}`
 }
 
 const PROVIDER_NAME: Record<string, string> = { aks: 'AKS', eks: 'EKS', gke: 'GKE', 'addon-manager': 'the addon manager' }

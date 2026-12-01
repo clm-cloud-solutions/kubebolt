@@ -27,6 +27,7 @@ import {
   formatPlanMoney,
   formatShare,
   freedUnits,
+  reservesMore,
   historyWords,
   nodeCounts,
   ownerWords,
@@ -523,6 +524,9 @@ export function ConsolidationLink({ plan }: { plan: KobiPlanView }) {
     )
   }
 
+  // A plan that reserves more than it frees (finding #115) leaves no idle
+  // capacity to consolidate: the card would invite a plan with nothing to do.
+  if (reservesMore(plan.impact)) return null
   // Kobi is reached by its own button, and only when it is configured. Where
   // consolidation is not offered (the community edition, or Free) the card
   // still says why the bill does not move, and where it comes with.

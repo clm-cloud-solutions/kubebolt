@@ -142,3 +142,41 @@ func TestReviseStep_OnlyTheStepsValues(t *testing.T) {
 		t.Fatal("an applied step was revised")
 	}
 }
+
+// A step that raises a request (the pods use more than they reserve,
+// finding #115): a person's value must stay above today's and above the
+// peak the engine measured, and what it adds follows the value.
+func TestReviseStep_ARaiseStaysARaise(t *testing.T) {
+	p, err := BuildRightsizing(fixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := stepByName(p, "starved")
+	for _, mem := range []string{"256Mi", "200Mi"} {
+		_, err := p.ReviseStep(s.ID, changeOf(t, `{"containers":[{"container":"app","requests":{"memory":"`+mem+`"}}]}`), usdRates, "", t0)
+		var rej *ValueRejected
+		if !errors.As(err, &rej) {
+			t.Fatalf("%s: err = %v, want a refusal", mem, err)
+		}
+	}
+	// Above today's but under the 669Mi peak: refused with the peak.
+	_, err = p.ReviseStep(s.ID, changeOf(t, `{"containers":[{"container":"app","requests":{"memory":"600Mi"}}]}`), usdRates, "", t0)
+	var rej *ValueRejected
+	if !errors.As(err, &rej) || !strings.Contains(rej.Reason, "measured as the peak") {
+		t.Fatalf("err = %v", err)
+	}
+	if changed, err := p.ReviseStep(s.ID, changeOf(t, `{"containers":[{"container":"app","requests":{"memory":"900Mi"}}]}`), usdRates, "Ana", t0); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	s = stepByName(p, "starved")
+	if s.Impact.Adds == nil || s.Impact.Adds.MemBytes != 2*(900-256)*mi || s.Impact.Estimated.MemBytes != 0 {
+		t.Fatalf("impact = %+v adds %+v", s.Impact.Estimated, s.Impact.Adds)
+	}
+	if p.Impact.Adds == nil || p.Impact.Adds.MemBytes != 2*(900-256)*mi+2*524*mi || p.Impact.Adds.Money == nil {
+		t.Fatalf("plan adds = %+v", p.Impact.Adds)
+	}
+	p.ContentHash = ContentHash(p)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

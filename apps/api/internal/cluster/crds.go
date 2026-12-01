@@ -591,3 +591,27 @@ func (c *Connector) readCiliumCoverage() (ciliumCoverage, bool) {
 	}
 	return out, true
 }
+
+// ArgoApplicationNames is the Argo CD Applications this cluster holds, by
+// name and by namespace_name (the instance label an application in any
+// namespace writes). An error when they could not be read: the CRD is not
+// installed — Argo CD may run in another cluster — or RBAC denies it. Kobi
+// Plans uses it to tell an Argo CD label a deleted Application left behind
+// from one an Application still reconciles (finding #115).
+func (c *Connector) ArgoApplicationNames(ctx context.Context) (map[string]bool, error) {
+	if c.dynamicClient == nil {
+		return nil, fmt.Errorf("no dynamic client")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	list, err := c.dynamicClient.Resource(optionalCRDGVRs["argocdapps"]).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, 2*len(list.Items))
+	for _, it := range list.Items {
+		out[it.GetName()] = true
+		out[it.GetNamespace()+"_"+it.GetName()] = true
+	}
+	return out, nil
+}

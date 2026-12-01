@@ -171,6 +171,34 @@ export function FreesSplit({ plan }: { plan: KobiPlanView }) {
   )
 }
 
+// ChangeSplit is FreesSplit for a plan that also raises requests (finding
+// #115): what the changed requests come to before and after, what is freed and
+// what is added, each its own segment. It never nets one against the other.
+export function ChangeSplit({ plan }: { plan: KobiPlanView }) {
+  const est = plan.impact.estimated
+  const adds = plan.impact.adds
+  const addedCpu = adds?.cpuMilli ?? 0
+  const addedMem = adds?.memBytes ?? 0
+  const dim = est.cpuMilli > 0 || addedCpu > 0 ? 'cpu' : est.memBytes > 0 || addedMem > 0 ? 'mem' : null
+  if (!dim) return null
+  const freed = dim === 'cpu' ? est.cpuMilli : est.memBytes
+  const added = dim === 'cpu' ? addedCpu : addedMem
+  const before = requestedBefore(plan, dim)
+  if (before === null || before < freed || before <= 0) return null
+  const fmt = dim === 'cpu' ? formatCpuMilli : formatMemBytes
+  return (
+    <SplitBar
+      parts={[
+        { value: before - freed, color: KPI_COLOR.muted },
+        { value: freed, color: KPI_COLOR.ok },
+        { value: added, color: KPI_COLOR.info },
+      ]}
+      left={`${fmt(before)} → ${fmt(before - freed + added)} ${dim === 'cpu' ? 'CPU' : 'memory'}`}
+      right={[freed > 0 && `${fmt(freed)} freed`, added > 0 && `${fmt(added)} added`].filter(Boolean).join(' · ')}
+    />
+  )
+}
+
 // emphasize sets apart, in a card's sentence, the part that is a figure of its
 // own: the memory a plan frees, beside the CPU the card shows large.
 export function emphasize(text: string, part?: string): React.ReactNode {

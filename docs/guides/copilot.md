@@ -48,11 +48,13 @@ proposal changes nothing by itself; see [Actions and approval](#actions-and-appr
 
 **Plans (Preview)** — `create_plan` drafts a Kobi Plan: a reviewable set of changes to the current
 cluster that KubeBolt builds from its own deterministic engine (right-sizing). Kobi picks the
-scope; every value comes from the engine. Each step carries the value per pod, its risk, who
-manages the workload (provider, operator, GitOps, Helm, or unknown) and what it frees in CPU and
-memory, and in money when OpenCost prices the cluster (in OpenCost's currency). Workloads the
-cloud provider manages (AKS, EKS and GKE add-ons), operator-owned workloads, HPA targets,
-multi-container pods and workloads whose pod count changed during the window are listed as
+scope; every value comes from the engine, which measures each container on the busiest pod of
+its workload over 7 days (CPU at its P95, memory at its peak). Each step carries the value per
+pod and per container, its risk, who manages the workload (provider, operator, GitOps, Helm, or
+unknown) and what it frees in CPU and memory, and in money when OpenCost prices the cluster (in
+OpenCost's currency). A step lowers a request by half at most, and raises one the pods already
+exceed: what that adds is shown apart from what the plan frees. Workloads the cloud provider
+manages (AKS, EKS and GKE add-ons), operator-owned workloads and HPA targets are listed as
 excluded, with the reason. A plan applies nothing, stays available when actions are off, and is
 not served to MCP hosts. A draft nobody exports expires after 7 days. The plan appears in the
 chat as a card with what it frees; **Open plan** shows it in full at `/plans/<id>`: each step's
@@ -64,7 +66,7 @@ the path found in the release's own values), the change in words for Argo CD or 
 downloading it marks the plan exported and records what the workloads and the cluster's bill cost
 before (with OpenCost), to measure the impact against; nothing is applied. A step's values can be
 changed before it is applied, with **Edit values** in the plan or by telling Kobi
-(`revise_plan`): the plan refuses a value under the per-pod P95 it measured, takes one under the
+(`revise_plan`): the plan refuses a value under what the engine measured for the container, takes one under the
 engine's at high risk and keeps the engine's as a reference. **Discard** ends a plan that still
 has steps to do. An exported plan is verified every hour, and with **Verify now**: a step whose
 workload has its values is applied, even when someone applied it outside KubeBolt; 24 hours later
