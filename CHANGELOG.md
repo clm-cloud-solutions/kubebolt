@@ -60,6 +60,17 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - An Argo CD label naming an Application the cluster does not have no longer
     makes Argo CD the owner: the next marker decides, with a note in the plan.
 
+- **A plan's Helm export places what it can and says why it cannot.**
+  - A workload changed outside Helm, so the cluster runs a value the
+    release's values do not hold, is no longer left «not placed»: the step's
+    value goes in the values file like any other, in the block that names
+    the workload, with a line that says what the cluster runs and what the
+    values say.
+  - Two identical blocks no longer tie when one sits under a section that is
+    turned off (`enabled: false`), as the OpenCost chart's exporter and UI do.
+  - The export ends with what the plan left out, each with its reason, as the
+    plan's view shows it.
+
 - **Plans, the insight history and Kobi name a cluster no agent connects.** A
   cluster's name was read only under its agent context, so the cluster a Helm
   install runs in, or a kubeconfig context, showed by its UID. It now shows
