@@ -33,6 +33,9 @@ type planLink struct {
 	StepCount       int              `json:"stepCount"`
 	AppliedCount    int              `json:"appliedCount"`
 	Estimated       kobiplan.Savings `json:"estimated"`
+	// Adds: what a right-sizing plan's raised requests reserve more (finding
+	// #115), apart from what it frees; absent when it raises nothing.
+	Adds *kobiplan.Savings `json:"adds,omitempty"`
 }
 
 func linkOf(p kobiplan.Plan, now time.Time) planLink {
@@ -40,6 +43,7 @@ func linkOf(p kobiplan.Plan, now time.Time) planLink {
 	return planLink{
 		ID: p.ID, Title: p.Title, Kind: p.Kind, EffectiveStatus: status,
 		StepCount: len(p.Steps), AppliedCount: appliedSteps(p.Steps), Estimated: p.Impact.Estimated,
+		Adds: p.Impact.Adds,
 	}
 }
 

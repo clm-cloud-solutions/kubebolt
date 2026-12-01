@@ -255,6 +255,8 @@ export interface PlanLink {
   stepCount: number
   appliedCount: number
   estimated: PlanSavings
+  // What a right-sizing plan's raised requests reserve more (finding #115).
+  adds?: PlanSavings | null
 }
 
 export interface KobiPlanView extends KobiPlan {
