@@ -50,17 +50,24 @@ function Frees({ plan }: { plan: KobiPlanSummary }) {
       </>
     )
   }
+  // A right-sizing plan fits requests both ways (finding #115): what it adds
+  // is said apart, at the same weight, never netted against what it frees.
   const parts = freedParts(plan.estimated)
-  if (!money && parts.length === 0) return <span className="text-kb-text-tertiary">—</span>
+  const added = plan.adds ? freedParts(plan.adds) : []
+  const addMoney = plan.adds?.money && plan.adds.money.monthly > 0 ? plan.adds.money : null
+  const adds = added.length > 0 || !!addMoney
+  if (!money && parts.length === 0 && !adds) return <span className="text-kb-text-tertiary">—</span>
+  const showMoney = !!money && (money.monthly > 0 || !adds)
   return (
     <>
-      {money && (
+      {showMoney && money && (
         <div className="text-kb-text-primary whitespace-nowrap" title="List price of the capacity freed: a saving only once nodes or disks are removed">
+          {adds && 'frees '}
           {formatPlanMoney(money.monthly, money.currency)}/mo
         </div>
       )}
       {parts.length > 0 && (
-        <div className={money ? 'text-[10px] text-kb-text-tertiary' : 'text-kb-text-primary'}>
+        <div className={showMoney ? 'text-[10px] text-kb-text-tertiary' : 'text-kb-text-primary'}>
           {parts.map((u, i) => (
             <span key={u}>
               {i > 0 && ' · '}
@@ -69,6 +76,12 @@ function Frees({ plan }: { plan: KobiPlanSummary }) {
           ))}
         </div>
       )}
+      {adds && (
+        <div className="text-kb-text-primary whitespace-nowrap" title="Requests raised to what the pods use: the capacity they reserve more, at list prices">
+          adds {addMoney ? `${formatPlanMoney(addMoney.monthly, addMoney.currency)}/mo` : added.join(' · ')}
+        </div>
+      )}
+      {addMoney && added.length > 0 && <div className="text-[10px] text-kb-text-tertiary">{added.join(' · ')}</div>}
     </>
   )
 }
@@ -256,7 +269,7 @@ export function PlansListPage() {
                   <Th>Status</Th>
                   <Th className="hidden md:table-cell">Max risk</Th>
                   <Th right>Steps</Th>
-                  <Th right>Frees</Th>
+                  <Th right>Frees · adds</Th>
                   <Th className="hidden lg:table-cell">Created</Th>
                   <Th>Expires</Th>
                 </tr>

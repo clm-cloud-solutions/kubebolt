@@ -7,6 +7,8 @@ import {
   expiresIn,
   freedUnits,
   historyWords,
+  raises,
+  reservesMore,
   ownerWords,
   applyWhere,
   baselineWords,
@@ -48,14 +50,20 @@ describe('kobiPlans words', () => {
 
   it('names only what a step frees', () => {
     expect(freedUnits({ cpuMilli: 330, memBytes: 0, money: null })).toBe('330m CPU')
-    expect(freedUnits({ cpuMilli: 90, memBytes: 120 * 1024 * 1024, money: null })).toBe('90m CPU · 120 MiB memory')
-    expect(freedUnits({ cpuMilli: 1500, memBytes: 3 * 1024 ** 3, money: null })).toBe('1.5 cores CPU · 3 GiB memory')
+    expect(freedUnits({ cpuMilli: 90, memBytes: 120 * 1024 * 1024, money: null })).toBe('90m CPU · 120 Mi memory')
+    expect(freedUnits({ cpuMilli: 1500, memBytes: 3 * 1024 ** 3, money: null })).toBe('1.5 cores CPU · 3 Gi memory')
     expect(freedUnits({ cpuMilli: 0, memBytes: 0, money: null })).toBeNull()
   })
 
   it('says the window and, for a younger cluster, how much data it covers', () => {
-    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('P95 of the last 7 days')
-    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 3.1, lowConfidence: false, computedAt: '' } })).toMatch(/^P95 of the last 7 days \(3.1 days of data\)$/)
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('CPU P95 and memory peak of the last 7 days')
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 3.1, lowConfidence: false, computedAt: '' } })).toMatch(/^CPU P95 and memory peak of the last 7 days \(3.1 days of data\)$/)
+    expect(historyWords({ engine: { name: 'node-shape', windowDays: 7, lowConfidence: false, computedAt: '' } })).toBe('P95 of the last 7 days')
+  })
+
+  it('keeps the P95 wording for a right-sizing plan made before memory was sized from the peak', () => {
+    const old = { evidence: { pods: 2 } } as never
+    expect(historyWords({ engine: { name: 'rightsizing', windowDays: 7, lowConfidence: false, computedAt: '' }, steps: [old] })).toBe('P95 of the last 7 days')
   })
 
   it('says the scope', () => {
@@ -173,9 +181,9 @@ describe('kobiPlans words', () => {
     // Both units freed: CPU is the figure, memory rides in the description,
     // never the whole phrase as the figure (it wrapped onto two lines).
     const both = observedImpact({ ...base, impact: { estimated: { cpuMilli: 150, memBytes: 0, money: null }, observed: { ...observed, cpuMilliFreed: 150, memBytesFreed: 100 * 2 ** 20, allocatedCost: undefined } } })
-    expect([both.value, both.unit, both.description, both.highlight]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 MiB memory', '100 MiB memory'])
+    expect([both.value, both.unit, both.description, both.highlight]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 Mi memory', '100 Mi memory'])
     const withCost = observedImpact({ ...base, impact: { estimated: { cpuMilli: 150, memBytes: 0, money: null }, observed: { ...observed, cpuMilliFreed: 150, memBytesFreed: 100 * 2 ** 20 } } })
-    expect([withCost.value, withCost.unit, withCost.description]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 MiB memory, idle while the nodes stay'])
+    expect([withCost.value, withCost.unit, withCost.description]).toEqual(['100%', 'of the estimate', 'measured: 150m CPU freed, plus 100 Mi memory, idle while the nodes stay'])
   })
 
   // The «capacity it frees» chart: today's requests of the plan's workloads,
@@ -202,5 +210,147 @@ describe('blockWords', () => {
     expect(blockWords({ node: 'node-2', reason: 'unsimulated_rules', pod: 'shop/api-1', owner: 'shop/api' })).toBe(
       'shop/api has scheduling rules the plan does not simulate (pod affinity, a hard topology spread or anti-affinity across zones), so it keeps node-2',
     )
+  })
+})
+
+// Finding #115: a right-sizing plan may reserve more than it frees.
+describe('reservesMore', () => {
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  it('compares the list prices when both sides have one', () => {
+    expect(reservesMore({ estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) }, adds: { cpuMilli: 680, memBytes: 0, money: eur(19.45) } })).toBe(true)
+    expect(reservesMore({ estimated: { cpuMilli: 900, memBytes: 0, money: eur(20) }, adds: { cpuMilli: 100, memBytes: 0, money: eur(2) } })).toBe(false)
+  })
+  it('compares both units without prices, and is false with nothing raised', () => {
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 0, money: null }, adds: { cpuMilli: 200, memBytes: 0, money: null } })).toBe(true)
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 512, money: null }, adds: { cpuMilli: 200, memBytes: 0, money: null } })).toBe(false)
+    expect(reservesMore({ estimated: { cpuMilli: 100, memBytes: 0, money: null } })).toBe(false)
+    expect(raises({ adds: { cpuMilli: 0, memBytes: 0, money: null } })).toBe(false)
+    expect(raises({ adds: { cpuMilli: 10, memBytes: 0, money: null } })).toBe(true)
+  })
+})
+
+// Finding #115: a plan that raises requests is measured both ways, and what
+// OpenCost allocates is said before → after, never as idle capacity.
+describe('observedImpact of a plan that raises requests', () => {
+  const mi = 1024 * 1024
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  const impact = {
+    estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) },
+    adds: { cpuMilli: 680, memBytes: 1935 * mi, money: eur(19.45) },
+  }
+  const base = { steps: [], baseline: null, exportedAt: '2026-12-01T00:00:00Z' }
+  it('compares the change it estimated, freed and added, with what was measured', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 150, memBytesFreed: 0, cpuMilliAdded: 680, memBytesAdded: 1935 * mi, allocatedCost: { before: 10, after: 14.5, currency: 'eur' } },
+      },
+    } as never)
+    expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
+    expect(card.description).toBe('measured: +\u2060680m CPU · +\u20601.89 Gi memory added, \u2212\u2060150m CPU freed')
+    expect(card.bars?.map((b) => [b.label, b.share, b.display, b.tone])).toEqual([
+      ['CPU added', 100, '+\u2060680m', 'added'],
+      ['memory added', 100, '+\u20601.89 Gi', 'added'],
+      ['CPU freed', 100, '\u2212\u2060150m', 'freed'],
+    ])
+    expect(card.caption).toMatch(/^7 days measured · allocated .*10\.00 → .*14\.50\/month at list prices$/)
+  })
+  it('does not call a bill that did not fall a saving that has not come yet', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 150, memBytesFreed: 0, cpuMilliAdded: 680, memBytesAdded: 0, clusterCost: { before: 100, after: 100, currency: 'eur', attributed: false } },
+      },
+    } as never)
+    expect(card.description).toBe('on the cluster\'s nodes, every change on it counted')
+    expect(card.caption).toContain('680m CPU added')
+  })
+})
+
+// Until the plan is done its impact is not measured as a whole (P20): the
+// steps measured so far say what they measured, and how many steps that is.
+describe('observedImpact before the plan is done', () => {
+  const mi = 1024 * 1024
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  const step = (status: string, observed: unknown, adds?: unknown, pods = 1) =>
+    ({ status, appliedAt: '2026-12-01T16:30:00Z', evidence: { pods }, impact: { estimated: { cpuMilli: 0, memBytes: 0, money: eur(0) }, adds, observed } }) as never
+  it('adds up the steps measured so far against what they estimated', () => {
+    const card = observedImpact({
+      impact: { estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) }, adds: { cpuMilli: 680, memBytes: 1935 * mi, money: eur(19.45) }, observed: null },
+      steps: [
+        step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560, memBytesAdded: 1488 * mi, allocatedCost: { before: 4, after: 9.5, currency: 'eur' } }, { cpuMilli: 560, memBytes: 1488 * mi, money: eur(15.73) }, 8),
+        step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 0, memBytesFreed: 0, memBytesAdded: 140 * mi, allocatedCost: { before: 1, after: 1.5, currency: 'eur' } }, { cpuMilli: 0, memBytes: 140 * mi, money: eur(0.38) }),
+        step('pending', null),
+        step('pending', null),
+        step('expired', null),
+      ],
+      baseline: null,
+      exportedAt: '2026-12-01T16:20:00Z',
+    } as never)
+    // Against the whole plan's estimate, marked as so far: 560 of 680m CPU
+    // added, 1628 of 1935 Mi memory added, none of the 150m CPU to free yet.
+    expect([card.value, card.unit]).toEqual(['55%', 'of the estimate, so far'])
+    expect(card.description).toBe('measured so far: +\u2060560m CPU · +\u20601.59 Gi memory added, over 9 pods')
+    expect(card.bars?.map((b) => [b.label, Math.round(b.share), b.display])).toEqual([
+      ['CPU added', 82, '+\u2060560m of 680m'],
+      ['memory added', 84, '+\u20601.59 Gi of 1.89 Gi'],
+      ['CPU freed', 0, '0m of 150m'],
+    ])
+    expect(card.caption).toMatch(/^allocated .*5\.00 → .*11\.00\/month at list prices$/)
+  })
+
+  it('marks a plan that only lowers requests as partial too', () => {
+    const card = observedImpact({
+      impact: { estimated: { cpuMilli: 400, memBytes: 0, money: eur(8) }, observed: null },
+      steps: [step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 100, memBytesFreed: 0 }), step('pending', null)],
+      baseline: null,
+      exportedAt: '2026-12-01T16:20:00Z',
+    } as never)
+    expect([card.value, card.unit, card.caption]).toEqual(['25%', 'of the estimate, so far', 'no OpenCost prices'])
+    expect(card.description).toBe('measured so far: 100m CPU freed')
+  })
+})
+
+// P37: a right-sizing plan's figure is what it changed; the cluster's bill is
+// context, rate against rate with the nodes on each side, so a cluster that
+// grew from 5 to 8 nodes in the meantime is not read as the plan's doing.
+describe('observedImpact of a finished right-sizing plan', () => {
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  const done = { status: 'verified', evidence: { pods: 8 } } as never
+  const base = {
+    kind: 'rightsizing' as const,
+    impact: { estimated: { cpuMilli: 0, memBytes: 0, money: eur(0) }, adds: { cpuMilli: 560, memBytes: 0, money: eur(15) } },
+    steps: [done],
+    baseline: null,
+    exportedAt: '2026-12-01T16:20:00Z',
+  }
+  it('heads with the plan\'s change and gives the bill at its rate, with the nodes', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...base.impact,
+        observed: {
+          measuredAt: '', windowDays: 7, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560,
+          clusterCost: { before: 1181.69, after: 1700.32, currency: 'eur', attributed: false },
+          clusterRate: { before: 1100, after: 1700.32, currency: 'eur', nodesBefore: 5, nodesAfter: 8 },
+        },
+      },
+    } as never)
+    expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
+    expect(card.bills).toBeUndefined()
+    expect(card.caption).toMatch(/· cluster bill at its rate .*1,100\.00 → .*1,700\.32\/month · 5 → 8 nodes$/)
+  })
+  it('says what an older plan has: the 7-day bill against the window after, every change counted', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...base.impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560, clusterCost: { before: 1181.69, after: 1700.32, currency: 'eur', attributed: false } },
+      },
+    } as never)
+    expect(card.value).toBe('100%')
+    expect(card.caption).toMatch(/· cluster bill .*1,181\.69 → .*1,700\.32\/month, every change counted$/)
   })
 })

@@ -243,7 +243,7 @@ export function UnitStrip({ cells, legend }: { cells: { color: string; hatched?:
 
 // BarList — a few named values as bars on one scale (pods per cluster).
 // `max` fixes the scale (percentages against 100) instead of the largest row.
-export function BarList({ rows, color = KPI_COLOR.ok, max: fixedMax }: { rows: { label: ReactNode; value: number; display?: ReactNode }[]; color?: string; max?: number }) {
+export function BarList({ rows, color = KPI_COLOR.ok, max: fixedMax }: { rows: { label: ReactNode; value: number; display?: ReactNode; color?: string }[]; color?: string; max?: number }) {
   const max = fixedMax ?? Math.max(1, ...rows.map((r) => r.value))
   return (
     <div className="space-y-1.5">
@@ -253,7 +253,7 @@ export function BarList({ rows, color = KPI_COLOR.ok, max: fixedMax }: { rows: {
           <span className="h-1.5 rounded-full" style={{ background: KPI_COLOR.track }}>
             <span
               className="kb-enter-grow block h-full rounded-full"
-              style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: color, '--kb-enter-d': `${i * 80}ms` } as CSSProperties}
+              style={{ width: `${Math.max(2, (r.value / max) * 100)}%`, background: r.color ?? color, '--kb-enter-d': `${i * 80}ms` } as CSSProperties}
             />
           </span>
           <span className="tabular-nums text-kb-text-primary text-right">{r.display ?? r.value}</span>

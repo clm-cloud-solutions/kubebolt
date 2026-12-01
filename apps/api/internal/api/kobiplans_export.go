@@ -280,6 +280,12 @@ func (h *handlers) measurePlanBaseline(ctx context.Context, p kobiplan.Plan, now
 		plan.WindowDays = days
 		plan.ClusterCostCovers = kobiplan.CoversBill
 	}
+	// The run-rate and the nodes now, the other side of the context a
+	// right-sizing plan's impact gives (P37).
+	plan.ClusterRate = money(clusterBillRateQuery)
+	if rows, err := runInstantQuery(ctx, scope(clusterNodesQuery)); err == nil && len(rows) > 0 && !math.IsNaN(rows[0].Value) {
+		plan.ClusterNodes = int(rows[0].Value)
+	}
 	for _, s := range p.Steps {
 		if q := workloadAllocationQuery(s.Target); q != "" {
 			if steps[s.ID].AllocatedCost = money(q); steps[s.ID].AllocatedCost != nil {
@@ -302,6 +308,14 @@ const clusterBillExpr = `sum(node_total_hourly_cost)` +
 	` + (sum(max by (persistentvolume) (pv_hourly_cost) * on (persistentvolume) (max by (persistentvolume) (kube_persistentvolume_capacity_bytes) or max by (persistentvolume) (pod_pvc_allocation)) / 1073741824) or vector(0))` +
 	` + (sum(max by (namespace, service_name) (kubecost_load_balancer_cost)) or vector(0))` +
 	` + (max(kubecost_cluster_management_cost) or vector(0))`
+
+// clusterBillRateQuery is the bill's run-rate: its hourly cost over the last
+// hour (P37). «The bill today» is this, a month at this rate, as the Cost tab
+// reads it: a 7-day average mixes the nodes that came or went that week.
+var clusterBillRateQuery = fmt.Sprintf(`avg_over_time((%s)[1h:5m])`, clusterBillExpr)
+
+// clusterNodesQuery counts the nodes the bill pays for.
+const clusterNodesQuery = `count(node_total_hourly_cost)`
 
 // clusterCostExpr is the expression a plan's cluster cost is measured on,
 // after as before: the bill, or the nodes alone for a plan whose baseline

@@ -157,6 +157,15 @@ type ClusterCostDelta struct {
 	Attributed bool `json:"attributed"`
 }
 
+// ClusterRateDelta is the bill's run-rate before (at export) and after (when
+// the plan's impact is measured), with the nodes on each side: context, never
+// the plan's figure (P37).
+type ClusterRateDelta struct {
+	CostDelta
+	NodesBefore int `json:"nodesBefore,omitempty"`
+	NodesAfter  int `json:"nodesAfter,omitempty"`
+}
+
 // Observed is the measured impact, 7 days after a step is applied, against
 // the baseline captured at export (P20).
 type Observed struct {
@@ -164,19 +173,29 @@ type Observed struct {
 	WindowDays    int       `json:"windowDays"`
 	CPUMilliFreed int64     `json:"cpuMilliFreed"`
 	MemBytesFreed int64     `json:"memBytesFreed"`
+	// CPUMilliAdded and MemBytesAdded are what raised requests reserve more,
+	// measured the same way (finding #115): said apart, never netted.
+	CPUMilliAdded int64 `json:"cpuMilliAdded,omitempty"`
+	MemBytesAdded int64 `json:"memBytesAdded,omitempty"`
 	// AllocatedCost is what OpenCost assigns to the workload: the larger of
 	// request and usage, times the node's price. Nil without OpenCost.
 	AllocatedCost *CostDelta `json:"allocatedCost,omitempty"`
 	// ClusterCost is set on the plan, never on a step.
 	ClusterCost *ClusterCostDelta `json:"clusterCost,omitempty"`
+	// ClusterRate is set on the plan too, when its baseline has the rate.
+	ClusterRate *ClusterRateDelta `json:"clusterRate,omitempty"`
 }
 
 // Impact is what a plan or a step is expected to bring and what it brought.
 // An object rather than a savings figure: a security plan closes findings and
 // saves no money, and those fields arrive here without a migration.
 type Impact struct {
-	Estimated Savings   `json:"estimated"`
-	Observed  *Observed `json:"observed"`
+	Estimated Savings `json:"estimated"`
+	// Adds is what raising requests under their usage reserves (P33,
+	// finding #115), kept apart from what the plan frees: one is never
+	// netted against the other. Nil when nothing rises.
+	Adds     *Savings  `json:"adds,omitempty"`
+	Observed *Observed `json:"observed"`
 }
 
 // Baseline is captured at the first export and never changes after (P20).
@@ -193,6 +212,14 @@ type Baseline struct {
 	// management fee); empty for the nodes alone, the baseline of a plan
 	// exported before 26-nov. The cost after is measured on the same parts.
 	ClusterCostCovers string `json:"clusterCostCovers,omitempty"`
+	// ClusterRate is the bill's run-rate when the plan was exported: the last
+	// hour's cost, a month at that rate (the Cost tab's figure); ClusterNodes
+	// the nodes it was paying for then. A right-sizing plan's impact shows the
+	// bill as context, rate against rate with the nodes on each side (P37): a
+	// 7-day average against a later window counted every node that came or
+	// went in between as the plan's.
+	ClusterRate  *Money `json:"clusterRate,omitempty"`
+	ClusterNodes int    `json:"clusterNodes,omitempty"`
 }
 
 // CoversBill marks a cluster cost that is the cluster's bill, not its nodes
@@ -248,6 +275,9 @@ type Owner struct {
 	// Helm release's namespace (meta.helm.sh/release-namespace), which a
 	// helm command needs.
 	Namespace string `json:"namespace,omitempty"`
+	// Note is what the person should know about how the owner was decided:
+	// a marker that named another owner and did not hold (finding #115).
+	Note string `json:"note,omitempty"`
 }
 
 // Target is the object a step changes or an exclusion names. Type is the

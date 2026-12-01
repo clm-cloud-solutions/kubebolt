@@ -79,6 +79,10 @@ type StepFacts struct {
 type PlanFacts struct {
 	Steps            map[string]StepFacts
 	ClusterCostAfter *Money
+	// ClusterRateAfter and ClusterNodesAfter are the bill's run-rate and its
+	// nodes when the impact is measured (P37).
+	ClusterRateAfter  *Money
+	ClusterNodesAfter int
 }
 
 // Verify writes the facts into the plan. changed: anything moved (Update);
@@ -336,8 +340,9 @@ func resWord(memory bool) string {
 }
 
 // observedStep is the step's measured impact: the requests it freed (the
-// values before minus the values now, per pod, times the pods) and what
-// OpenCost allocates to the workload before and after.
+// values before minus the values now, per pod, times the pods), the requests
+// it raised the same way (finding #115: a right-sizing step goes both ways),
+// and what OpenCost allocates to the workload before and after.
 func observedStep(s Step, f StepFacts, now time.Time) *Observed {
 	params, _ := DecodeSetResources(s.Params)
 	before, _ := DecodeSetResources(s.Before)
@@ -357,14 +362,16 @@ func observedStep(s Step, f StepFacts, now time.Time) *Observed {
 			if b == nil || g == nil {
 				continue
 			}
-			freed := (milliOrBytes(*b, d.memory) - milliOrBytes(*g, d.memory)) * int64(pods)
-			if freed < 0 {
-				freed = 0
-			}
-			if d.memory {
-				o.MemBytesFreed += freed
-			} else {
-				o.CPUMilliFreed += freed
+			delta := (milliOrBytes(*b, d.memory) - milliOrBytes(*g, d.memory)) * int64(pods)
+			switch {
+			case delta > 0 && d.memory:
+				o.MemBytesFreed += delta
+			case delta > 0:
+				o.CPUMilliFreed += delta
+			case delta < 0 && d.memory:
+				o.MemBytesAdded -= delta
+			case delta < 0:
+				o.CPUMilliAdded -= delta
 			}
 		}
 	}
@@ -391,6 +398,8 @@ func (p *Plan) observedPlan(f PlanFacts, now time.Time) *Observed {
 		so := s.Impact.Observed
 		o.CPUMilliFreed += so.CPUMilliFreed
 		o.MemBytesFreed += so.MemBytesFreed
+		o.CPUMilliAdded += so.CPUMilliAdded
+		o.MemBytesAdded += so.MemBytesAdded
 		if so.WindowDays > o.WindowDays {
 			o.WindowDays = so.WindowDays
 		}
@@ -413,6 +422,13 @@ func (p *Plan) observedPlan(f PlanFacts, now time.Time) *Observed {
 	}
 	if p.Baseline != nil && p.Baseline.ClusterCost != nil && f.ClusterCostAfter != nil && p.Baseline.ClusterCost.Currency == f.ClusterCostAfter.Currency {
 		o.ClusterCost = &ClusterCostDelta{CostDelta: CostDelta{Before: p.Baseline.ClusterCost.Monthly, After: f.ClusterCostAfter.Monthly, Currency: f.ClusterCostAfter.Currency}}
+	}
+	if p.Baseline != nil && p.Baseline.ClusterRate != nil && f.ClusterRateAfter != nil && p.Baseline.ClusterRate.Currency == f.ClusterRateAfter.Currency {
+		o.ClusterRate = &ClusterRateDelta{
+			CostDelta:   CostDelta{Before: p.Baseline.ClusterRate.Monthly, After: f.ClusterRateAfter.Monthly, Currency: f.ClusterRateAfter.Currency},
+			NodesBefore: p.Baseline.ClusterNodes,
+			NodesAfter:  f.ClusterNodesAfter,
+		}
 	}
 	return o
 }

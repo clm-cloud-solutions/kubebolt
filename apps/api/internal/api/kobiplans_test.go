@@ -15,40 +15,36 @@ import (
 	"github.com/kubebolt/kubebolt/apps/api/internal/kobiplan"
 )
 
-// The pod-count query reads the same series as the P95, collapsed the same
-// way, and the scoping reaches both of its selectors.
-func TestRightSizingPodsQuery_ScopedLikeTheP95(t *testing.T) {
-	q := scopeQueryByCluster(rightSizingPodsQuery("0.95"), "c-uid")
-	if n := strings.Count(q, `container_cpu_usage_seconds_total{cluster_id="c-uid",`); n != 2 {
-		t.Fatalf("%d scoped selectors in %s, want 2", n, q)
-	}
-	for _, want := range []string{"quantile_over_time(0.95,", "count by (workload_kind, workload_name, namespace, pod)", "[7d:5m]", `"workload_kind", "Deployment", "workload_kind", "ReplicaSet"`} {
-		if !strings.Contains(q, want) {
-			t.Errorf("query lacks %q: %s", want, q)
+// The usage queries read each pod on its own and take the busiest
+// (finding #115): no sum across pods or containers, and the scoping reaches
+// both of their selectors.
+func TestRightSizingQueries_PerContainerAndScoped(t *testing.T) {
+	for name, q0 := range map[string]string{"cpu": rightSizingCPUQuery, "mem": rightSizingMemQuery, "peak": rightSizingMemPeakQuery} {
+		q := scopeQueryByCluster(q0, "c-uid")
+		if n := strings.Count(q, `{cluster_id="c-uid",`); n != 2 {
+			t.Errorf("%s: %d scoped selectors in %s, want 2", name, n, q)
+		}
+		for _, want := range []string{"max by (namespace, workload_kind, workload_name, container)", `container!=""`, `"workload_kind", "Deployment", "workload_kind", "ReplicaSet"`} {
+			if !strings.Contains(q, want) {
+				t.Errorf("%s lacks %q: %s", name, want, q)
+			}
+		}
+		if strings.Contains(q, "sum by") {
+			t.Errorf("%s sums pods: %s", name, q)
 		}
 	}
 }
 
-func TestPodStability(t *testing.T) {
-	s := podStability{
-		p05: map[string]int64{"ns/Deployment/a": 3, "ns/Deployment/b": 2, "ns/Deployment/c": 3},
-		p95: map[string]int64{"ns/Deployment/a": 3, "ns/Deployment/b": 3, "ns/Deployment/c": 3},
+func TestUsageIndex(t *testing.T) {
+	row := func(c string, v float64) vmRow {
+		return vmRow{Labels: map[string]string{"namespace": "ns", "workload_kind": "Deployment", "workload_name": "web", "container": c}, Value: v}
 	}
-	cases := []struct {
-		key  string
-		pods int
-		want bool
-	}{
-		{"ns/Deployment/a", 3, true},
-		{"ns/Deployment/b", 3, false}, // the count moved in the window
-		{"ns/Deployment/c", 4, false}, // today is not what the window ran
-		{"ns/Deployment/d", 1, false}, // never sampled
-		{"ns/Deployment/a", 0, false},
+	idx := usageIndex([]vmRow{row("app", 0.123), row("", 1)}, []vmRow{row("app", 0.5), row("gone", 2)}, 1000)
+	if len(idx) != 1 {
+		t.Fatalf("index = %v", idx)
 	}
-	for _, c := range cases {
-		if got := s.stable(c.key, c.pods); got != c.want {
-			t.Errorf("stable(%s, %d) = %v, want %v", c.key, c.pods, got, c.want)
-		}
+	if u := idx["ns/Deployment/web/app"]; u.P95 != 123 || u.Peak != 500 {
+		t.Errorf("usage = %+v", u)
 	}
 }
 

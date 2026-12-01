@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ const (
 	// first. The evidence says the request that keeps the class.
 	RiskReasonQoSChange = "qos_change"
 	RiskReasonDaemonSet = "daemonset"
+	// RiskReasonRaisesRequest: the step reserves more than the pod has now
+	// (finding #115). The rollout's new pods may wait for a node with room.
+	RiskReasonRaisesRequest = "raises_request"
 )
 
 // WorkloadFacts is one workload as the cluster has it now.
@@ -55,10 +59,9 @@ type WorkloadFacts struct {
 	Generation int64
 	Template   corev1.PodSpec
 	Object     ObjectFacts
-	// Pods is the number of pods the engine summed for this workload.
+	// Pods is the number of pods the workload runs now: a step's change is
+	// per pod, and what it frees or adds is that times Pods.
 	Pods int
-	// PodsStable: the pod count held at Pods through the history window.
-	PodsStable bool
 	// HPA names the HorizontalPodAutoscaler that scales it, if any.
 	HPA string
 	// Webhooks are the admission webhooks its pods serve (plans-13): the
@@ -200,26 +203,47 @@ func BuildRightsizing(in RightsizingInput) (Plan, error) {
 		return a.engineRank < b.engineRank
 	})
 
-	var money float64
+	var money, addedMoney float64
+	var added Savings
+	price := func(cpu, mem int64) float64 {
+		return costmodel.Round2(costmodel.MonthlySavings(cpu, mem, in.Pricing.Rates) * in.Pricing.Factor)
+	}
 	for i, c := range cands {
 		s := c.step
 		s.Order = i + 1
 		s.ID = fmt.Sprintf("s%d", i+1)
 		if in.Pricing.Rates.Available() {
-			v := costmodel.Round2(costmodel.MonthlySavings(s.Impact.Estimated.CPUMilli, s.Impact.Estimated.MemBytes, in.Pricing.Rates) * in.Pricing.Factor)
+			v := price(s.Impact.Estimated.CPUMilli, s.Impact.Estimated.MemBytes)
 			// The total is the sum of the amounts the steps show, so the two
 			// add up on screen (rounding the total apart drifted a cent).
 			money += v
 			s.Impact.Estimated.Money = &Money{Monthly: v, Currency: in.Pricing.Currency, Source: in.Pricing.Source}
+			if s.Impact.Adds != nil {
+				a := price(s.Impact.Adds.CPUMilli, s.Impact.Adds.MemBytes)
+				addedMoney += a
+				s.Impact.Adds.Money = &Money{Monthly: a, Currency: in.Pricing.Currency, Source: in.Pricing.Source}
+			}
 		}
 		p.Impact.Estimated.CPUMilli += s.Impact.Estimated.CPUMilli
 		p.Impact.Estimated.MemBytes += s.Impact.Estimated.MemBytes
+		if s.Impact.Adds != nil {
+			added.CPUMilli += s.Impact.Adds.CPUMilli
+			added.MemBytes += s.Impact.Adds.MemBytes
+		}
 		p.Steps = append(p.Steps, s)
 	}
 	if in.Pricing.Rates.Available() {
 		p.Impact.Estimated.Money = &Money{Monthly: costmodel.Round2(money), Currency: in.Pricing.Currency, Source: in.Pricing.Source}
+		if added.CPUMilli > 0 || added.MemBytes > 0 {
+			added.Money = &Money{Monthly: costmodel.Round2(addedMoney), Currency: in.Pricing.Currency, Source: in.Pricing.Source}
+		}
 	} else {
 		p.Impact.Estimated.MoneyUnavailable = MoneyNoCostData
+	}
+	if added.CPUMilli > 0 || added.MemBytes > 0 {
+		// What the raised requests reserve (P33): a plan says what it adds
+		// as well as what it frees, never one netted against the other.
+		p.Impact.Adds = &added
 	}
 
 	sort.SliceStable(p.Excluded, func(i, j int) bool {
@@ -237,6 +261,11 @@ func BuildRightsizing(in RightsizingInput) (Plan, error) {
 }
 
 // rightsizingStep turns one recommendation into a step, or says why not.
+//
+// Each container gets the engine's value for it, per pod (finding #115): the
+// engine measures every container on the busiest pod, so a step writes what
+// the engine says and nothing divides it. A request goes down (over) or up
+// (under its usage), a limit goes up (near it).
 func rightsizingStep(rec rightsizing.Recommendation, w WorkloadFacts, lowConfidence bool) (Step, bool, *Exclusion) {
 	owner, marker := DetectOwner(w.Object)
 	target := Target{Type: w.Type, Namespace: w.Namespace, Name: w.Name, Owner: &owner}
@@ -249,139 +278,147 @@ func rightsizingStep(rec rightsizing.Recommendation, w WorkloadFacts, lowConfide
 	case OwnerOperator:
 		return exclude(ReasonOperatorManaged, owner.Ref+" reconciles it; the change belongs in that resource")
 	}
-	if !actionable(rec.CPU.State) && !actionable(rec.Mem.State) {
+	if !actionable(rec.CPU) && !actionable(rec.Mem) {
 		return exclude(ReasonNoEngineValue, noValueDetail(rec))
 	}
 	if w.HPA != "" {
 		return exclude(ReasonHPATarget, "HorizontalPodAutoscaler "+w.HPA+" scales it on utilization, which a new request moves")
 	}
+	pods := int64(max(w.Pods, rec.Pods))
 
-	containers := len(w.Template.Containers)
-	for _, ic := range w.Template.InitContainers {
-		// A native sidecar runs beside the main container and its usage is
-		// in the P95, so it counts as a container.
-		if ic.RestartPolicy != nil && *ic.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			containers++
-		}
-	}
-	change, skip := rightsizing.PerPod(rec, w.Pods, containers, w.PodsStable)
-	switch skip {
-	case rightsizing.SkipMultiContainer:
-		return exclude(ReasonMultiContainer, fmt.Sprintf("%d containers per pod; the engine measures them together", containers))
-	case rightsizing.SkipPodsVaried:
-		return exclude(ReasonPodsVaried, "the number of pods changed during the window")
-	case rightsizing.SkipNoEngineValue:
-		return exclude(ReasonNoEngineValue, noValueDetail(rec))
-	}
-
-	c := w.Template.Containers[0]
-	cr := ContainerResources{Container: c.Name}
-	before := ContainerResources{Container: c.Name, Requests: resourcesOf(c.Resources.Requests), Limits: resourcesOf(c.Resources.Limits)}
-	rollback := ContainerResources{Container: c.Name}
-	var cpuSaved, memSaved int64
-	nearLimit := false
-	var lowersMemory bool
-	var limitNote, requestNote bool
-
-	apply := func(v *rightsizing.PerPodValue, name corev1.ResourceName) {
-		if v == nil {
-			return
-		}
-		var current resource.Quantity
-		var ok bool
-		if v.Field == rightsizing.FieldRequests {
-			current, ok = c.Resources.Requests[name]
-		} else {
-			current, ok = c.Resources.Limits[name]
-		}
+	var params, before, rollback []ContainerResources
+	var freed, added Savings
+	var nearLimit, lowersMemory, raisesRequest, capped bool
+	var cpuNote, memNote, cpuLimitNote, memLimitNote bool
+	spec := w.Template
+	for _, cr := range rec.Containers {
+		c, init, ok := templateContainer(w.Template, cr.Name)
 		if !ok {
-			// The pods got the value from a LimitRange, not the spec: there
-			// is nothing in the workload to roll back to.
-			return
+			continue
 		}
-		now := current.Value()
-		if name == corev1.ResourceCPU {
-			now = current.MilliValue()
-		}
-		if v.Field == rightsizing.FieldRequests && v.Value >= now {
-			return
-		}
-		if v.Field == rightsizing.FieldLimits && v.Value <= now {
-			return
-		}
-		newQ, oldQ := quantity(name, v.Value), current.String()
-		set := func(r **Resources, val string) {
-			if *r == nil {
-				*r = &Resources{}
+		change := ContainerResources{Container: c.Name, InitContainer: init}
+		back := ContainerResources{Container: c.Name, InitContainer: init}
+		for _, r := range []struct {
+			name corev1.ResourceName
+			f    rightsizing.Finding
+		}{{corev1.ResourceCPU, cr.CPU}, {corev1.ResourceMemory, cr.Mem}} {
+			// The limit first: a raised request may need the raised limit.
+			newLimit, hasLimit := quantityValue(c.Resources.Limits, r.name)
+			if r.f.SuggestLimit > newLimit && hasLimit {
+				setResource(&change.Limits, r.name, quantity(r.name, r.f.SuggestLimit))
+				setResource(&back.Limits, r.name, quantityString(c.Resources.Limits, r.name))
+				newLimit = r.f.SuggestLimit
+				nearLimit = true
+				if r.name == corev1.ResourceCPU {
+					cpuLimitNote = true
+				} else {
+					memLimitNote = true
+				}
 			}
-			if name == corev1.ResourceCPU {
-				(*r).CPU = &val
-			} else {
-				(*r).Memory = &val
+			now, hasRequest := quantityValue(c.Resources.Requests, r.name)
+			if !hasRequest || r.f.SuggestRequest <= 0 || r.f.SuggestRequest == now {
+				// No request in the spec: the pods get it from a LimitRange or
+				// from the limit, and there is nothing to roll back to.
+				continue
 			}
-		}
-		if v.Field == rightsizing.FieldRequests {
-			set(&cr.Requests, newQ)
-			set(&rollback.Requests, oldQ)
-			saved := (now - v.Value) * int64(w.Pods)
-			if name == corev1.ResourceCPU {
-				cpuSaved = saved
+			// The limit the pod will have: the spec's, raised or not, else the
+			// one a LimitRange gives it. A request above it is refused.
+			limitAfter := r.f.Limit
+			if hasLimit {
+				limitAfter = newLimit
+			}
+			if limitAfter > 0 && r.f.SuggestRequest > limitAfter {
+				continue
+			}
+			setResource(&change.Requests, r.name, quantity(r.name, r.f.SuggestRequest))
+			setResource(&back.Requests, r.name, quantityString(c.Resources.Requests, r.name))
+			if r.f.Capped {
+				capped = true
+			}
+			if r.name == corev1.ResourceCPU {
+				cpuNote = true
 			} else {
-				memSaved = saved
+				memNote = true
+			}
+			delta := (r.f.SuggestRequest - now) * pods
+			switch {
+			case delta < 0 && r.name == corev1.ResourceCPU:
+				freed.CPUMilli += -delta
+			case delta < 0:
+				freed.MemBytes += -delta
 				lowersMemory = true
+			case r.name == corev1.ResourceCPU:
+				added.CPUMilli += delta
+				raisesRequest = true
+			default:
+				added.MemBytes += delta
+				raisesRequest = true
 			}
-			requestNote = true
-		} else {
-			set(&cr.Limits, newQ)
-			set(&rollback.Limits, oldQ)
-			nearLimit = true
-			limitNote = true
 		}
+		if change.Requests == nil && change.Limits == nil {
+			continue
+		}
+		params = append(params, change)
+		rollback = append(rollback, back)
+		before = append(before, ContainerResources{Container: c.Name, InitContainer: init,
+			Requests: resourcesOf(c.Resources.Requests), Limits: resourcesOf(c.Resources.Limits)})
+		spec = withChange(spec, change)
 	}
-	apply(change.CPU, corev1.ResourceCPU)
-	apply(change.Mem, corev1.ResourceMemory)
-	if cr.Requests == nil && cr.Limits == nil {
+	if len(params) == 0 {
 		return exclude(ReasonNoEngineValue, "the values come from a LimitRange or already match, so the spec has nothing to change")
 	}
 
-	params, _ := json.Marshal(SetResourcesParams{Containers: []ContainerResources{cr}})
-	beforeJSON, _ := json.Marshal(SetResourcesParams{Containers: []ContainerResources{before}})
-	rollbackJSON, _ := json.Marshal(SetResourcesParams{Containers: []ContainerResources{rollback}})
+	paramsJSON, _ := json.Marshal(SetResourcesParams{Containers: params})
+	beforeJSON, _ := json.Marshal(SetResourcesParams{Containers: before})
+	rollbackJSON, _ := json.Marshal(SetResourcesParams{Containers: rollback})
 	ev := map[string]any{
-		"cpu":                findingEvidence(rec.CPU),
-		"mem":                findingEvidence(rec.Mem),
-		"pods":               w.Pods,
-		"podsStableInWindow": w.PodsStable,
+		"cpu":        findingEvidence(rec.CPU),
+		"mem":        findingEvidence(rec.Mem),
+		"containers": containersEvidence(rec.Containers),
+		"pods":       w.Pods,
 	}
 	if closed := failClosed(w.Webhooks); len(closed) > 0 {
 		ev["webhooks"] = closed
 	}
-	qos := qosChange(w.Template, cr)
+	qos := podQoSChange(w.Template, spec, params)
 	if qos != nil {
 		ev["qos"] = qos
 	}
 	evidence, _ := json.Marshal(ev)
 
-	risk, reasons := rightsizingRisk(w, lowConfidence, lowersMemory, qos != nil && qos.Before == QoSGuaranteed)
+	risk, reasons := rightsizingRisk(w, lowConfidence, lowersMemory, raisesRequest, qos != nil && qos.Before == QoSGuaranteed)
 	var how []string
-	if requestNote {
-		how = append(how, fmt.Sprintf("request ×%s", decimal(rightsizing.RequestHeadroom)))
+	if cpuNote {
+		how = append(how, fmt.Sprintf("CPU request P95 ×%s", decimal(rightsizing.RequestHeadroom)))
 	}
-	if limitNote {
-		how = append(how, fmt.Sprintf("limit ×%s", decimal(rightsizing.LimitHeadroom)))
+	if memNote {
+		how = append(how, fmt.Sprintf("memory request peak ×%s", decimal(rightsizing.MemPeakHeadroom)))
 	}
-	pods := fmt.Sprintf("%d pods", w.Pods)
+	if cpuLimitNote {
+		how = append(how, fmt.Sprintf("CPU limit P95 ×%s", decimal(rightsizing.LimitHeadroom)))
+	}
+	if memLimitNote {
+		how = append(how, fmt.Sprintf("memory limit peak ×%s", decimal(rightsizing.LimitHeadroom)))
+	}
+	if capped {
+		how = append(how, "cut held to half")
+	}
+	podWords := fmt.Sprintf("%d pods", w.Pods)
 	if w.Pods == 1 {
-		pods = "1 pod"
+		podWords = "1 pod"
 	}
 	// The engine's window is 7 days, as the Capacity screen says; how much of
 	// it a younger cluster has is engine.windowDays, and the plan keeps it there.
-	provenance := fmt.Sprintf("rightsizing · P95 7 d · %s · %s", strings.Join(how, " · "), pods)
+	provenance := fmt.Sprintf("rightsizing · 7 d, busiest pod · %s · %s", strings.Join(how, " · "), podWords)
 
+	impact := Impact{Estimated: freed}
+	if added.CPUMilli > 0 || added.MemBytes > 0 {
+		impact.Adds = &added
+	}
 	return Step{
 		Action:       ActionSetResources,
 		Target:       target,
-		Params:       params,
+		Params:       paramsJSON,
 		Before:       beforeJSON,
 		Evidence:     evidence,
 		Precondition: Precondition{SpecHash: SpecHash(w.Template), Generation: w.Generation},
@@ -389,17 +426,84 @@ func rightsizingStep(rec rightsizing.Recommendation, w WorkloadFacts, lowConfide
 		Rollback:     &Rollback{Action: ActionSetResources, Params: rollbackJSON},
 		Risk:         risk,
 		RiskReasons:  reasons,
-		Impact:       Impact{Estimated: Savings{CPUMilli: cpuSaved, MemBytes: memSaved}},
+		Impact:       impact,
 		Provenance:   provenance,
 		Status:       StepPending,
 	}, nearLimit, nil
 }
 
+// templateContainer finds a container of the pod template by name: a regular
+// container, or a native sidecar (an init container that keeps running).
+func templateContainer(spec corev1.PodSpec, name string) (corev1.Container, bool, bool) {
+	for _, c := range spec.Containers {
+		if c.Name == name {
+			return c, false, true
+		}
+	}
+	for _, c := range spec.InitContainers {
+		if c.Name == name && c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			return c, true, true
+		}
+	}
+	return corev1.Container{}, false, false
+}
+
+// quantityValue reads a resource from a list in the engine's unit
+// (millicores, bytes); false when the list does not set it.
+func quantityValue(rl corev1.ResourceList, name corev1.ResourceName) (int64, bool) {
+	q, ok := rl[name]
+	if !ok {
+		return 0, false
+	}
+	if name == corev1.ResourceCPU {
+		return q.MilliValue(), true
+	}
+	return q.Value(), true
+}
+
+func quantityString(rl corev1.ResourceList, name corev1.ResourceName) string {
+	q := rl[name]
+	return q.String()
+}
+
+func setResource(r **Resources, name corev1.ResourceName, val string) {
+	if *r == nil {
+		*r = &Resources{}
+	}
+	if name == corev1.ResourceCPU {
+		(*r).CPU = &val
+	} else {
+		(*r).Memory = &val
+	}
+}
+
+// podQoSChange is what the step does to the pod's QoS class, with every
+// container's change applied. With one container, the request that keeps the
+// class (qosChange); with more, the classes alone.
+func podQoSChange(before, after corev1.PodSpec, changes []ContainerResources) *QoSChange {
+	if len(changes) == 1 {
+		return qosChange(before, changes[0])
+	}
+	b, a := QoSClass(before), QoSClass(after)
+	if b == a {
+		return nil
+	}
+	return &QoSChange{Before: b, After: a}
+}
+
+func containersEvidence(cs []rightsizing.ContainerRec) []map[string]any {
+	out := make([]map[string]any, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, map[string]any{"name": c.Name, "cpu": findingEvidence(c.CPU), "mem": findingEvidence(c.Mem)})
+	}
+	return out
+}
+
 // rightsizingRisk applies the spec's fixed rules: high for a StatefulSet, an
 // imposed value or low confidence; medium for a lower memory request, a
-// single pod or a DaemonSet; low otherwise. Every reason that applies is
+// raised request, a single pod or a DaemonSet; low otherwise. Every reason that applies is
 // listed, not only the one that set the level.
-func rightsizingRisk(w WorkloadFacts, lowConfidence, lowersMemory, leavesGuaranteed bool) (RiskLevel, []string) {
+func rightsizingRisk(w WorkloadFacts, lowConfidence, lowersMemory, raisesRequest, leavesGuaranteed bool) (RiskLevel, []string) {
 	var high, medium []string
 	if leavesGuaranteed {
 		high = append(high, RiskReasonQoSChange)
@@ -415,6 +519,9 @@ func rightsizingRisk(w WorkloadFacts, lowConfidence, lowersMemory, leavesGuarant
 	}
 	if lowersMemory {
 		medium = append(medium, RiskReasonLowersMemory)
+	}
+	if raisesRequest {
+		medium = append(medium, RiskReasonRaisesRequest)
 	}
 	if w.Pods == 1 {
 		medium = append(medium, RiskReasonSinglePod)
@@ -448,21 +555,65 @@ func failClosed(hooks []WebhookFacts) []WebhookFacts {
 	return out
 }
 
-func actionable(s rightsizing.State) bool { return s == rightsizing.Over || s == rightsizing.NearLimit }
+// actionable: the finding has a value a step can write.
+func actionable(f rightsizing.Finding) bool {
+	return f.SuggestRequest > 0 && f.State != rightsizing.NoSpecs || f.SuggestLimit > 0
+}
 
 func findingEvidence(f rightsizing.Finding) map[string]any {
 	out := map[string]any{"state": f.State, "request": f.Request, "limit": f.Limit, "p95": f.P95}
-	if f.Suggest > 0 {
-		out["suggest"] = f.Suggest
+	if f.Peak > 0 {
+		out["peak"] = f.Peak
+	}
+	if f.SuggestRequest > 0 {
+		out["suggestRequest"] = f.SuggestRequest
+	}
+	if f.SuggestLimit > 0 {
+		out["suggestLimit"] = f.SuggestLimit
+	}
+	if f.Capped {
+		out["capped"] = true
 	}
 	return out
 }
 
+// noValueDetail says why a flagged workload is not a step. A container with no
+// request or limit does have a value from the engine, a first request, and
+// the detail gives it (finding #115): a plan does not write it, because a step
+// needs a value to roll back to.
 func noValueDetail(rec rightsizing.Recommendation) string {
 	if rec.CPU.State == rightsizing.NoSpecs || rec.Mem.State == rightsizing.NoSpecs {
-		return "no requests or limits are set, so the engine has no value to write"
+		if first := firstRequests(rec); first != "" {
+			return "no requests or limits are set: the engine suggests " + first +
+				" per pod, but a plan does not add a first value, since there is nothing to roll back to; set it yourself"
+		}
+		return "no requests or limits are set, and the engine has no first value for them"
 	}
-	return "the per-pod value rounds to what the pod already has"
+	return "the engine has no value to write for it"
+}
+
+// firstRequests: «CPU 80m, memory 1090Mi», container by container when the
+// pod has several («prometheus: CPU 80m, memory 1090Mi; …»).
+func firstRequests(rec rightsizing.Recommendation) string {
+	var out []string
+	for _, c := range rec.Containers {
+		var vals []string
+		if c.CPU.State == rightsizing.NoSpecs && c.CPU.SuggestRequest > 0 {
+			vals = append(vals, "CPU "+quantity(corev1.ResourceCPU, c.CPU.SuggestRequest))
+		}
+		if c.Mem.State == rightsizing.NoSpecs && c.Mem.SuggestRequest > 0 {
+			vals = append(vals, "memory "+quantity(corev1.ResourceMemory, c.Mem.SuggestRequest))
+		}
+		if len(vals) == 0 {
+			continue
+		}
+		v := strings.Join(vals, ", ")
+		if len(rec.Containers) > 1 {
+			v = c.Name + ": " + v
+		}
+		out = append(out, v)
+	}
+	return strings.Join(out, "; ")
 }
 
 func resourcesOf(rl corev1.ResourceList) *Resources {
@@ -489,9 +640,9 @@ func quantity(name corev1.ResourceName, v int64) string {
 	return resource.NewQuantity(v, resource.BinarySI).String()
 }
 
+// decimal writes a factor with what it needs and no more: 1.2, 1.15, 2.
 func decimal(v float64) string {
-	s := fmt.Sprintf("%.1f", v)
-	return strings.TrimSuffix(s, ".0")
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 // TargetKey names a workload across plans: type/namespace/name.

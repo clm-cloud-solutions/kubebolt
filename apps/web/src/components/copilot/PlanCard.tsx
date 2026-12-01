@@ -11,6 +11,8 @@ import {
   MINUS,
   statusWords,
   expiresIn,
+  formatCpuMilli,
+  formatMemBytes,
   formatPlanMoney,
   freedUnits,
   historyWords,
@@ -18,6 +20,7 @@ import {
   nodeCounts,
   pendingDependencies,
   planPath,
+  raises,
   scopeWords,
 } from '@/utils/kobiPlans'
 
@@ -135,6 +138,22 @@ export function PlanCardBody({ plan, existing }: { plan: KobiPlanView; existing:
               </span>
             )}
           </div>
+        ) : raises(plan.impact) ? (
+          // A right-sizing plan fits requests both ways (finding #115): what
+          // it frees and what it reserves more, side by side, never netted.
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[10px] font-mono tracking-[0.06em] text-kobi-text-secondary">CAPACITY IT FREES AND RESERVES MORE</span>
+            <span className="text-[22px] leading-7 font-semibold text-kobi-text">{changeFigure(plan)}</span>
+            <span className="text-[12px] leading-[17px] text-kobi-text-secondary">
+              {[
+                units && `frees ${units}`,
+                plan.impact.adds && freedUnits(plan.impact.adds) && `adds ${freedUnits(plan.impact.adds)}`,
+                est.money || plan.impact.adds?.money ? 'list prices' : 'install OpenCost to see it in money',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </div>
         ) : (
           <div className="flex flex-col gap-0.5">
             <span className="text-[10px] font-mono tracking-[0.06em] text-kobi-text-secondary">CAPACITY IT FREES</span>
@@ -239,4 +258,23 @@ function StatusBadge({ label }: { label: string }) {
       {label}
     </span>
   )
+}
+
+// changeFigure: «−€3.12 · +€19.45/month», or in units without prices.
+function changeFigure(plan: KobiPlanView): string {
+  const est = plan.impact.estimated
+  const adds = plan.impact.adds
+  const money = est.money ?? adds?.money
+  if (money) {
+    const parts = [
+      est.money && est.money.monthly > 0 && `${MINUS}${formatPlanMoney(est.money.monthly, est.money.currency)}`,
+      adds?.money && adds.money.monthly > 0 && `+\u2060${formatPlanMoney(adds.money.monthly, adds.money.currency)}`,
+    ].filter(Boolean)
+    return `${parts.join(' · ')}/month`
+  }
+  const cpu = est.cpuMilli > 0 || (adds?.cpuMilli ?? 0) > 0
+  const fmt = cpu ? formatCpuMilli : formatMemBytes
+  const f = cpu ? est.cpuMilli : est.memBytes
+  const a = cpu ? adds?.cpuMilli ?? 0 : adds?.memBytes ?? 0
+  return [f > 0 && `${MINUS}${fmt(f)}`, a > 0 && `+\u2060${fmt(a)}`].filter(Boolean).join(' · ') + (cpu ? ' CPU' : ' memory')
 }

@@ -23,6 +23,9 @@ export interface PlanOwner {
   ref?: string
   // The owner's namespace when it is not the workload's (a Helm release's).
   namespace?: string
+  // How the owner was decided when a marker did not hold: an Argo CD label
+  // naming an application the cluster does not have (finding #115).
+  note?: string
 }
 
 export interface PlanTarget {
@@ -59,13 +62,24 @@ export interface PlanBaseline {
   // 'bill': the cluster's bill at list prices (nodes, disks, load balancers,
   // the management fee). Absent: the nodes alone (plans exported before 26-nov).
   clusterCostCovers?: 'bill'
+  // The bill's run-rate at export (the last hour's cost, a month at that rate)
+  // and the nodes it paid for then (P37).
+  clusterRate?: PlanMoney
+  clusterNodes?: number
 }
 
+// One resource's findings, per pod (finding #115): the CPU P95 and the memory
+// peak of the busiest pod, and the new request and limit. A plan from before
+// kept the workload's total P95 and one suggest.
 export interface PlanFinding {
   state: string
   request: number
   limit: number
   p95: number
+  peak?: number
+  suggestRequest?: number
+  suggestLimit?: number
+  capped?: boolean
   suggest?: number
 }
 
@@ -83,8 +97,14 @@ export interface PlanObserved {
   windowDays: number
   cpuMilliFreed: number
   memBytesFreed: number
+  // What raised requests reserve more, measured apart (finding #115).
+  cpuMilliAdded?: number
+  memBytesAdded?: number
   allocatedCost?: PlanCostDelta
   clusterCost?: PlanCostDelta & { attributed: boolean }
+  // The bill's run-rate before and after, with the nodes on each side:
+  // context for a right-sizing plan, never its figure (P37).
+  clusterRate?: PlanCostDelta & { nodesBefore?: number; nodesAfter?: number }
 }
 
 // One run of a step's checks (plans-07): each check's outcome is ok, failed,
@@ -157,6 +177,8 @@ export interface PlanStep {
   evidence?: {
     cpu?: PlanFinding
     mem?: PlanFinding
+    // Each container's findings, per pod (finding #115).
+    containers?: { name: string; cpu: PlanFinding; mem: PlanFinding }[]
     pods?: number
     podsStableInWindow?: boolean
     // The admission webhooks its pods serve (plans-13).
@@ -173,7 +195,9 @@ export interface PlanStep {
   imposed: boolean
   // The engine's values, kept when the person applied others (plans-15).
   engineParams?: PlanSetResources
-  impact: { estimated: PlanSavings; observed: PlanObserved | null }
+  // adds: what raising requests under their usage reserves, apart from what
+  // is freed (P33, finding #115).
+  impact: { estimated: PlanSavings; adds?: PlanSavings | null; observed: PlanObserved | null }
   baseline?: PlanBaseline | null
   provenance?: string
   status: 'pending' | 'applied' | 'verified' | 'expired'
@@ -219,7 +243,7 @@ export interface KobiPlan {
     lowConfidence: boolean
     computedAt: string
   }
-  impact: { estimated: PlanSavings; observed: PlanObserved | null }
+  impact: { estimated: PlanSavings; adds?: PlanSavings | null; observed: PlanObserved | null }
   baseline: PlanBaseline | null
   steps: PlanStep[]
   excluded: PlanExclusion[]
@@ -238,6 +262,8 @@ export interface PlanLink {
   stepCount: number
   appliedCount: number
   estimated: PlanSavings
+  // What a right-sizing plan's raised requests reserve more (finding #115).
+  adds?: PlanSavings | null
 }
 
 export interface KobiPlanView extends KobiPlan {
@@ -287,6 +313,9 @@ export interface KobiPlanSummary {
   expiresAt: string
   createdBy?: string
   estimated: PlanSavings
+  // What raising requests under their usage reserves (finding #115), apart
+  // from what is freed; absent when the plan raises nothing.
+  adds?: PlanSavings | null
   stepCount: number
   /** Steps already made in the cluster (applied or verified). */
   appliedCount: number

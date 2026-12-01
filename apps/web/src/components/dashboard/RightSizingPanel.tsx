@@ -7,23 +7,28 @@ import {
   historyNeededLabel,
   historySpanLabel,
   managedByWords,
+  recChange,
+  valueChanges,
+  changeLabel,
+  transitionWords,
+  formatQuantity,
   type Recommendation,
   type ResourceFinding,
   type ResourceState,
   type Severity,
 } from '@/hooks/useRightSizing'
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
-import { HoverTooltip, TooltipHeader, TooltipRow } from '@/components/shared/Tooltip'
+import { HoverTooltip, TooltipHeader, TooltipNote, TooltipRow } from '@/components/shared/Tooltip'
 import { AskCopilotButton } from '@/components/copilot/AskCopilotButton'
-import { formatCPU, formatMemory } from '@/utils/formatters'
 import type { ClusterOverview } from '@/types/kubernetes'
 import type { PanelInquiryTriggerPayload } from '@/services/copilot/triggers'
 
 // RightSizingPanel surfaces deterministic CPU/memory recommendations
-// — workloads that are over-provisioned vs their actual P95 usage,
-// workloads creeping into their limit, and workloads with no
-// resource specs at all (the silent wedge of "we don't know how big
-// this is supposed to be").
+// — workloads that are over-provisioned vs what they use, workloads
+// using more than they reserve, workloads creeping into their limit,
+// and workloads with no resource specs at all (the silent wedge of
+// "we don't know how big this is supposed to be"). Each container is
+// measured on its busiest pod; every value is per pod (finding #115).
 //
 // The recommendation computation lives in the shared useRightSizing
 // hook (also feeding the Capacity summary strip and the Overview
@@ -130,7 +135,7 @@ export function RightSizingPanel({ installed, overview }: Props) {
               payload={{
                 type: 'panel_inquiry',
                 panel: 'right_sizing',
-                rangeLabel: 'P95 over 7d',
+                rangeLabel: '7 days, busiest pod',
                 rows: kobiRows,
                 truncatedFromTotal: recs.length,
               }}
@@ -146,11 +151,11 @@ export function RightSizingPanel({ installed, overview }: Props) {
             className="text-[10px] font-mono text-kb-text-tertiary shrink-0"
             title="Fewer than two days of usage history: the P95 has not seen two daily peaks yet. Confirm before resizing a critical workload."
           >
-            based on {historySpanLabel(windowDays)} of agent samples · P95 · early estimate
+            based on {historySpanLabel(windowDays)} of agent samples · busiest pod · early estimate
           </span>
         ) : (
           <span className="text-[10px] font-mono text-kb-text-tertiary shrink-0">
-            based on 7d agent samples · P95
+            7 days · busiest pod · per pod
           </span>
         )}
       </div>
@@ -183,7 +188,7 @@ export function RightSizingPanel({ installed, overview }: Props) {
         <ul className="space-y-1 max-h-[420px] overflow-y-auto pr-1">
           {recs.map((r) => (
             <li key={`${r.namespace}/${r.kind}/${r.name}`}>
-              <Row rec={r} />
+              <Row rec={r} span={lowConfidence ? historySpanLabel(windowDays) : '7 days'} />
             </li>
           ))}
         </ul>
@@ -194,21 +199,16 @@ export function RightSizingPanel({ installed, overview }: Props) {
 
 // ─── Row + tooltip ───────────────────────────────────────────────
 
-function Row({ rec }: { rec: Recommendation }) {
+function Row({ rec, span }: { rec: Recommendation; span: string }) {
   const path = KIND_TO_PATH[rec.kind]
   const sevDot = SEVERITY_DOT[rec.severity]
-  // Per-item reclaim figure (mockup's "save" chip, minus the $ —
-  // currency waits for OpenCost): request − suggested request on
-  // over-provisioned findings. Near-limit rows have no reclaim (they
-  // ask for MORE headroom), so the chip stays absent there.
-  // A workload the provider manages says so and hands back nothing (P17).
-  const saveParts: string[] = []
-  if (!rec.managedBy && rec.cpu.state === 'over' && rec.cpu.suggest > 0) {
-    saveParts.push(`−${formatCPU(rec.cpu.request - rec.cpu.suggest)}`)
-  }
-  if (!rec.managedBy && rec.mem.state === 'over' && rec.mem.suggest > 0) {
-    saveParts.push(`−${formatMemory(rec.mem.request - rec.mem.suggest)}`)
-  }
+  // The row shows ONE pod: each value that moves, as its manifest takes it
+  // («Memory request 64 → 250 Mi»), never a figure added up over the pods —
+  // «+1.5 Gi» on an 8-pod DaemonSet read as 1.5 Gi for the workload. The
+  // tooltip says why, and what the change comes to over every pod. A lower
+  // value is green (it frees); a higher one is plain. Segments wrap rather
+  // than truncate, so no suggested value is hidden.
+  const changes = valueChanges(rec)
   // Inner Link content — keeps the navigable region tight so the
   // user can still click anywhere on the row to open the workload.
   // Hover bg lives on the outer wrapper now so the row highlight
@@ -227,19 +227,35 @@ function Row({ rec }: { rec: Recommendation }) {
           </span>
           <span className="text-[9px] font-mono uppercase tracking-[0.06em] text-kb-text-tertiary shrink-0">
             {rec.kind}
+            {rec.pods > 1 && ` · ${rec.pods} pods`}
           </span>
         </div>
-        <div className="text-[10px] font-mono text-kb-text-tertiary truncate mt-0.5">
-          {rec.reason}
-        </div>
+        {changes.length > 0 ? (
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[10px] font-mono mt-0.5">
+            {changes.map((c, i) => (
+              <span key={`${c.container ?? ''}/${c.resource}/${c.field}`} className="whitespace-nowrap">
+                {i > 0 && <span className="text-kb-text-tertiary mr-1.5">·</span>}
+                {c.container && <span className="text-kb-text-secondary">{c.container} </span>}
+                <span className="text-kb-text-tertiary">{changeLabel(c)} </span>
+                <span
+                  className={`font-semibold tabular-nums ${
+                    rec.managedBy ? 'text-kb-text-secondary' : c.to < c.from ? 'text-kb-accent' : 'text-kb-text-primary'
+                  }`}
+                >
+                  {transitionWords(c.resource, c.from, c.to)}
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="text-[10px] font-mono text-kb-text-tertiary truncate mt-0.5">
+            {rec.reason}
+          </div>
+        )}
       </div>
-      {rec.managedBy ? (
+      {rec.managedBy && (
         <span className="text-[10px] font-mono text-kb-text-tertiary shrink-0" title="Only the provider can resize it: not counted in the total">
           {managedByWords(rec.managedBy)}
-        </span>
-      ) : saveParts.length > 0 && (
-        <span className="text-[10px] font-mono font-semibold text-kb-accent shrink-0 tabular-nums">
-          {saveParts.join(' · ')}
         </span>
       )}
       <span className="text-[9px] font-mono uppercase tracking-[0.06em] shrink-0" style={{ color: sevDot }}>
@@ -253,11 +269,11 @@ function Row({ rec }: { rec: Recommendation }) {
   const kobiPayload: PanelInquiryTriggerPayload = {
     type: 'panel_inquiry',
     panel: 'right_sizing',
-    rangeLabel: 'P95 over 7d',
+    rangeLabel: '7 days, busiest pod',
     rows: [buildRowBlob(rec)],
   }
   return (
-    <HoverTooltip body={<RecommendationTooltip rec={rec} />}>
+    <HoverTooltip body={<RecommendationTooltip rec={rec} span={span} />} maxWidth={360}>
       <div className="group flex items-center gap-1 px-2 rounded transition-colors hover:bg-kb-card-hover focus-within:bg-kb-card-hover">
         {path ? (
           <Link
@@ -284,82 +300,174 @@ function Row({ rec }: { rec: Recommendation }) {
 // just for a single rec. Kept as a top-level helper so the
 // panel-level mapping and the row-level mapping can't drift.
 function buildRowBlob(r: Recommendation): Record<string, string | number> {
+  // Every value is one pod's (its containers added up); pods says how
+  // many there are, so Kobi never divides a total itself (finding #115).
   const blob: Record<string, string | number> = {
     workload: `${r.namespace}/${r.name}`,
     kind: r.kind,
     severity: r.severity,
     reason: r.reason,
+    pods: r.pods,
   }
   if (r.managedBy) blob.managed_by = `${managedByWords(r.managedBy)}: only the provider can resize it`
   if (r.cpu.state !== 'ok') {
     blob.cpu_state = r.cpu.state
-    if (r.cpu.request > 0) blob.cpu_request_milli = r.cpu.request
-    if (r.cpu.limit > 0) blob.cpu_limit_milli = r.cpu.limit
-    if (r.cpu.p95 > 0) blob.cpu_p95_milli = r.cpu.p95
-    if (r.cpu.suggest > 0) blob.cpu_suggest_milli = r.cpu.suggest
+    if (r.cpu.request > 0) blob.cpu_request_milli_per_pod = r.cpu.request
+    if (r.cpu.limit > 0) blob.cpu_limit_milli_per_pod = r.cpu.limit
+    if (r.cpu.p95 > 0) blob.cpu_p95_milli_per_pod = r.cpu.p95
+    if (r.cpu.suggestRequest) blob.cpu_suggest_request_milli_per_pod = r.cpu.suggestRequest
+    if (r.cpu.suggestLimit) blob.cpu_suggest_limit_milli_per_pod = r.cpu.suggestLimit
   }
   if (r.mem.state !== 'ok') {
     blob.mem_state = r.mem.state
-    if (r.mem.request > 0) blob.mem_request_bytes = r.mem.request
-    if (r.mem.limit > 0) blob.mem_limit_bytes = r.mem.limit
-    if (r.mem.p95 > 0) blob.mem_p95_bytes = r.mem.p95
-    if (r.mem.suggest > 0) blob.mem_suggest_bytes = r.mem.suggest
+    if (r.mem.request > 0) blob.mem_request_bytes_per_pod = r.mem.request
+    if (r.mem.limit > 0) blob.mem_limit_bytes_per_pod = r.mem.limit
+    if (r.mem.peak) blob.mem_peak_bytes_per_pod = r.mem.peak
+    if (r.mem.suggestRequest) blob.mem_suggest_request_bytes_per_pod = r.mem.suggestRequest
+    if (r.mem.suggestLimit) blob.mem_suggest_limit_bytes_per_pod = r.mem.suggestLimit
   }
+  if (r.cpu.capped || r.mem.capped) blob.capped = 'held to half the request in one step'
+  if ((r.containers ?? []).length > 1) blob.containers = r.containers.map((c) => c.name).join(', ')
   return blob
 }
 
-function RecommendationTooltip({ rec }: { rec: Recommendation }) {
+function RecommendationTooltip({ rec, span }: { rec: Recommendation; span: string }) {
+  // The room the row does not have: per container and resource, what it
+  // has, what it used, what changes and why; then what the change comes to
+  // over every pod, which the row never adds up.
+  const containers = rec.containers?.length ? rec.containers : [{ name: '', cpu: rec.cpu, mem: rec.mem }]
+  const many = containers.length > 1
+  const shown = containers.filter((c) => c.cpu.state !== 'ok' || c.mem.state !== 'ok')
+  const total = recChange(rec)
   return (
     <>
       <TooltipHeader right={rec.severity.toUpperCase()}>
         {rec.name} · {rec.namespace}
       </TooltipHeader>
-      <div className="space-y-1">
-        <ResourceRows label="CPU" finding={rec.cpu} formatFn={formatCPU} />
-        <div className="h-px bg-kb-border/60 my-1.5" />
-        <ResourceRows label="Memory" finding={rec.mem} formatFn={formatMemory} />
-      </div>
+      <TooltipNote>
+        {rec.pods > 1
+          ? `Values for one pod. Each container is measured on the busiest of its ${rec.pods} pods over ${span}; every pod takes the same values.`
+          : `Values for its one pod, from ${span} of usage.`}
+      </TooltipNote>
+      {shown.map((c) => (
+        <div key={c.name || 'pod'} className="mt-2 pt-1.5 border-t border-kb-border/60">
+          {many && <div className="text-[11px] font-mono font-semibold text-kb-text-primary mb-1">{c.name}</div>}
+          <div className="space-y-2">
+            {c.cpu.state !== 'ok' && <ResourceBlock resource="cpu" finding={c.cpu} />}
+            {c.mem.state !== 'ok' && <ResourceBlock resource="memory" finding={c.mem} />}
+          </div>
+        </div>
+      ))}
+      {rec.pods > 1 && !rec.managedBy && totalWords(rec.pods, total) && (
+        <div className="mt-2 pt-1.5 border-t border-kb-border/60">
+          <TooltipNote>{totalWords(rec.pods, total)}</TooltipNote>
+        </div>
+      )}
+      {rec.managedBy && (
+        <div className="mt-2 pt-1.5 border-t border-kb-border/60">
+          <TooltipNote>
+            {capitalize(managedByWords(rec.managedBy))}: only the provider can resize it, so it is left out of the totals.
+          </TooltipNote>
+        </div>
+      )}
     </>
   )
 }
 
-function ResourceRows({
-  label,
-  finding,
-  formatFn,
-}: {
-  label: string
-  finding: ResourceFinding
-  formatFn: (v: number) => string
-}) {
+function ResourceBlock({ resource, finding: f }: { resource: 'cpu' | 'memory'; finding: ResourceFinding }) {
+  const q = (v: number) => formatQuantity(resource, v)
+  const value = (from: number, to?: number) => {
+    if (!to || to === from) return from > 0 ? q(from) : 'none'
+    return (
+      <span className={`font-semibold ${to < from ? 'text-kb-accent' : ''}`}>{transitionWords(resource, from, to)}</span>
+    )
+  }
   return (
-    <>
-      <TooltipRow color="#94a3b8" label={label} value={stateLabel(finding.state)} />
-      {finding.request > 0 && (
-        <TooltipRow color={null} label="Request" value={formatFn(finding.request)} />
+    <div className="space-y-0.5">
+      <TooltipRow color={STATE_DOT[f.state]} label={`${resource === 'cpu' ? 'CPU' : 'Memory'} · ${stateWords(f)}`} />
+      <TooltipRow color={null} label="Request" value={value(f.request, f.suggestRequest)} />
+      {(f.limit > 0 || !!f.suggestLimit) && (
+        <TooltipRow color={null} label="Limit" value={value(f.limit, f.suggestLimit)} />
       )}
-      {finding.limit > 0 && (
-        <TooltipRow color={null} label="Limit" value={formatFn(finding.limit)} />
-      )}
-      <TooltipRow color={null} label="P95 used" value={formatFn(finding.p95)} />
-      {finding.suggest > 0 && (
-        <TooltipRow
-          color="#22d68a"
-          label={finding.state === 'near-limit' ? 'Suggest limit' : 'Suggest request'}
-          value={formatFn(finding.suggest)}
-        />
-      )}
-    </>
+      <TooltipRow color={null} label="Used · P95" value={q(f.p95)} />
+      {resource === 'memory' && !!f.peak && <TooltipRow color={null} label="Used · peak" value={q(f.peak)} />}
+      <div className="text-[10px] text-kb-text-tertiary leading-snug pt-0.5">{whyWords(resource, f)}</div>
+    </div>
   )
+}
+
+// stateWords names both states a resource can be in at once: near its limit
+// and with a request under what it uses.
+function stateWords(f: ResourceFinding): string {
+  if (f.state === 'near-limit' && f.request > 0 && !!f.suggestRequest && f.suggestRequest > f.request) {
+    return 'near limit · request below usage'
+  }
+  return stateLabel(f.state)
+}
+
+// whyWords: the rule behind each suggested value, in the engine's terms
+// (finding #115, P30–P33).
+function whyWords(resource: 'cpu' | 'memory', f: ResourceFinding): string {
+  const used = resource === 'cpu' ? 'P95' : 'peak'
+  const factor = resource === 'cpu' ? '1.2' : '1.15'
+  const usedValue = resource === 'cpu' ? f.p95 : (f.peak ?? f.p95)
+  const parts: string[] = []
+  if (f.state === 'near-limit' && f.limit > 0) {
+    parts.push(`The ${used} is ${Math.round((usedValue / f.limit) * 100)} % of the limit: new limit = ${used} × 1.5.`)
+  }
+  if (f.request > 0 && !!f.suggestRequest && f.suggestRequest > f.request) {
+    parts.push(`It uses more than it reserves: new request = ${used} × ${factor}, rounded up.`)
+  }
+  if (f.state === 'over') {
+    parts.push(
+      f.capped
+        ? 'It uses under half its request. Its usage allows less, but one step cuts half at most; a later plan can go further.'
+        : `It uses under half its request: new request = ${used} × ${factor}, rounded up, never under ${resource === 'cpu' ? '25m' : '32 Mi'}.`,
+    )
+  }
+  if (f.state === 'no-specs') {
+    parts.push(`No request or limit set: a first request = ${used} × ${factor}, rounded up.`)
+  }
+  return parts.join(' ')
+}
+
+// totalWords: what the change comes to over every pod, the reservation the
+// scheduler sees. A limit reserves nothing, so only requests count.
+function totalWords(pods: number, t: ReturnType<typeof recChange>): string {
+  const added = [
+    t.addedCpu > 0 && `${formatQuantity('cpu', t.addedCpu)} CPU`,
+    t.addedMem > 0 && `${formatQuantity('memory', t.addedMem)} memory`,
+  ].filter(Boolean)
+  const freed = [
+    t.freedCpu > 0 && `${formatQuantity('cpu', t.freedCpu)} CPU`,
+    t.freedMem > 0 && `${formatQuantity('memory', t.freedMem)} memory`,
+  ].filter(Boolean)
+  const parts: string[] = []
+  if (added.length) parts.push(`reserves ${added.join(' and ')} more`)
+  if (freed.length) parts.push(`frees ${freed.join(' and ')}`)
+  return parts.length ? `Over its ${pods} pods it ${parts.join(' and ')}.` : ''
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
 function stateLabel(s: ResourceState): string {
   switch (s) {
     case 'near-limit': return 'near limit'
+    case 'under': return 'request below usage'
     case 'over': return 'over-provisioned'
     case 'no-specs': return 'no specs'
     case 'ok': return 'ok'
   }
+}
+
+const STATE_DOT: Record<ResourceState, string> = {
+  'near-limit': '#ef4056',
+  under: '#f5a623',
+  over: '#f5a623',
+  'no-specs': '#4c9aff',
+  ok: '#94a3b8',
 }
 
 const SEVERITY_DOT: Record<Severity, string> = {

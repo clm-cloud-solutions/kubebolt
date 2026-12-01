@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rightSizingVM answers the two P95 queries with one row each and the history
@@ -33,7 +34,7 @@ func identityScope(q string) string { return q }
 // and the cache held that answer for the whole TTL.
 func TestReadRightSizingInputs_WindowQueryFailureIsAnError(t *testing.T) {
 	rightSizingVM(t, http.StatusServiceUnavailable, `{"status":"error","error":"timeout"}`)
-	if _, err := readRightSizingInputs(context.Background(), identityScope); err == nil {
+	if _, err := readRightSizingInputs(context.Background(), identityScope, time.Time{}); err == nil {
 		t.Fatal("a failed history-window query must surface as an error, not as missing history")
 	}
 }
@@ -41,7 +42,7 @@ func TestReadRightSizingInputs_WindowQueryFailureIsAnError(t *testing.T) {
 // An empty window answer is the one case that means "no history".
 func TestReadRightSizingInputs_EmptyWindowMeansNoHistory(t *testing.T) {
 	rightSizingVM(t, http.StatusOK, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
-	in, err := readRightSizingInputs(context.Background(), identityScope)
+	in, err := readRightSizingInputs(context.Background(), identityScope, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestReadRightSizingInputs_EmptyWindowMeansNoHistory(t *testing.T) {
 
 func TestReadRightSizingInputs_WindowInDays(t *testing.T) {
 	rightSizingVM(t, http.StatusOK, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"36"]}]}}`)
-	in, err := readRightSizingInputs(context.Background(), identityScope)
+	in, err := readRightSizingInputs(context.Background(), identityScope, time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}

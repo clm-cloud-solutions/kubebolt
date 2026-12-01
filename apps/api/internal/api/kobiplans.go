@@ -243,8 +243,7 @@ func planTitle(req copilot.CreatePlanRequest) string {
 
 // planWorkloadFacts reads, for every workload the engine flagged in scope,
 // what the builder decides with: the pod template, its metadata and field
-// managers, the pods and whether their count held, and the HPA that scales
-// it.
+// managers, the pods, and the HPA that scales it.
 func (h *handlers) planWorkloadFacts(ctx context.Context, conn *cluster.Connector, clusterID string, res rightsizing.Result, scope kobiplan.Scope) (map[string]kobiplan.WorkloadFacts, []string, error) {
 	var notes []string
 	out := map[string]kobiplan.WorkloadFacts{}
@@ -275,14 +274,6 @@ func (h *handlers) planWorkloadFacts(ctx context.Context, conn *cluster.Connecto
 		}
 	}
 
-	// The pods the engine summed, from the same cache it read.
-	pods := map[string]int{}
-	for _, nsw := range conn.NamespaceWorkloads() {
-		for _, w := range nsw.Workloads {
-			pods[rightsizing.Key(w.Namespace, w.Kind, w.Name)] = len(w.Pods)
-		}
-	}
-
 	hpas := map[string]string{}
 	for _, a := range conn.GetHPAs() {
 		hpas[rightsizing.Key(a.Namespace, a.Spec.ScaleTargetRef.Kind, a.Spec.ScaleTargetRef.Name)] = a.Name
@@ -298,7 +289,8 @@ func (h *handlers) planWorkloadFacts(ctx context.Context, conn *cluster.Connecto
 		if !ok || !kobiplan.InScope(scope, rec.Namespace, rec.Kind, rec.Name) {
 			continue
 		}
-		f.Pods = pods[k]
+		// The pods the engine read, from the same cache.
+		f.Pods = rec.Pods
 		f.HPA = hpas[k]
 		out[k] = f
 		keys = append(keys, k)
@@ -307,14 +299,14 @@ func (h *handlers) planWorkloadFacts(ctx context.Context, conn *cluster.Connecto
 		return out, notes, nil
 	}
 
-	stable, err := h.planPodStability(ctx, clusterID)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, k := range keys {
-		f := out[k]
-		f.PodsStable = stable.stable(k, f.Pods)
-		out[k] = f
+	// The Applications an Argo CD label may name (finding #115). Not read:
+	// the label is taken at its word.
+	if apps, err := conn.ArgoApplicationNames(ctx); err == nil {
+		for _, k := range keys {
+			f := out[k]
+			f.Object.ArgoApps = apps
+			out[k] = f
+		}
 	}
 
 	h.readFieldManagers(ctx, conn, out, keys)
@@ -444,57 +436,6 @@ func (h *handlers) readFieldManagers(ctx context.Context, conn *cluster.Connecto
 		f.Object.Managers = managers
 		facts[k] = f
 	}
-}
-
-// Pod stability: the number of pods each workload ran, at the 5th and the
-// 95th percentile of the right-sizing window, collapsed like the P95. Equal
-// to each other and to today's count means the count held, and the engine's
-// total divided by it is a per-pod value; the percentiles let a rollout's
-// surge or a brief dip through.
-func rightSizingPodsQuery(phi string) string {
-	collapse := `label_replace(label_replace(container_cpu_usage_seconds_total{workload_kind="ReplicaSet",workload_name!=""}, ` +
-		`"workload_name", "$1", "workload_name", "^(.+)-[a-z0-9]{6,12}$"), ` +
-		`"workload_kind", "Deployment", "workload_kind", "ReplicaSet") ` +
-		`or container_cpu_usage_seconds_total{workload_kind=~"StatefulSet|DaemonSet",workload_name!=""}`
-	return `quantile_over_time(` + phi + `, ` +
-		`count by (workload_kind, workload_name, namespace) (` +
-		`count by (workload_kind, workload_name, namespace, pod) (` + collapse + `)` +
-		`)[7d:5m])`
-}
-
-type podStability struct{ p05, p95 map[string]int64 }
-
-func (s podStability) stable(key string, pods int) bool {
-	lo, okLo := s.p05[key]
-	hi, okHi := s.p95[key]
-	return okLo && okHi && pods > 0 && lo == hi && hi == int64(pods)
-}
-
-func (h *handlers) planPodStability(ctx context.Context, clusterID string) (podStability, error) {
-	scope := func(q string) string {
-		return scopeQueryByTenant(scopeQueryByCluster(q, clusterID), metricsTenantPinCtx(ctx))
-	}
-	lo, err := runInstantQuery(ctx, scope(rightSizingPodsQuery("0.05")))
-	if err != nil {
-		return podStability{}, err
-	}
-	hi, err := runInstantQuery(ctx, scope(rightSizingPodsQuery("0.95")))
-	if err != nil {
-		return podStability{}, err
-	}
-	return podStability{p05: roundIndex(lo), p95: roundIndex(hi)}, nil
-}
-
-func roundIndex(rows []vmRow) map[string]int64 {
-	out := make(map[string]int64, len(rows))
-	for _, r := range rows {
-		ns, kind, name := r.Labels["namespace"], r.Labels["workload_kind"], r.Labels["workload_name"]
-		if ns == "" || kind == "" || name == "" || math.IsNaN(r.Value) {
-			continue
-		}
-		out[rightsizing.Key(ns, kind, name)] = int64(math.Round(r.Value))
-	}
-	return out
 }
 
 // planPricing reads the cluster's average node prices from OpenCost and the

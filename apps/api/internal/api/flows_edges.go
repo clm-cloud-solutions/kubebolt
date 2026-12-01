@@ -581,6 +581,12 @@ func runInstantQuery(ctx context.Context, query string) ([]vmRow, error) {
 // runInstantQueryAt evaluates the query at a moment in the past (a window
 // that ended before now); the zero time is now.
 func runInstantQueryAt(ctx context.Context, query string, at time.Time) ([]vmRow, error) {
+	return runInstantQueryWith(ctx, metricsHTTPClient, query, at)
+}
+
+// runInstantQueryWith is runInstantQueryAt on a client of its own: its call
+// site's label and timeout (right-sizing's usage reads).
+func runInstantQueryWith(ctx context.Context, client *http.Client, query string, at time.Time) ([]vmRow, error) {
 	target, _ := url.Parse(metricsStorageURL() + "/api/v1/query")
 	params := url.Values{"query": {query}}
 	if !at.IsZero() {
@@ -594,7 +600,7 @@ func runInstantQueryAt(ctx context.Context, query string, at time.Time) ([]vmRow
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := metricsHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("metrics storage unreachable")
 	}

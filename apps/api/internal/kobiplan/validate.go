@@ -91,6 +91,9 @@ func (v *validator) plan(p *Plan) {
 	}
 	v.exports(p)
 	v.savings("plan", p.Impact.Estimated, true)
+	if p.Impact.Adds != nil {
+		v.savings("plan adds", *p.Impact.Adds, false)
+	}
 	if o := p.Impact.Observed; o != nil && o.ClusterCost != nil && o.ClusterCost.Attributed {
 		v.add("the cluster's cost is context and never attributed to the plan")
 	}
@@ -231,6 +234,9 @@ func (v *validator) step(kind Kind, s Step) {
 		v.add("%s: unknown status %q", where, s.Status)
 	}
 	v.savings(where, s.Impact.Estimated, false)
+	if s.Impact.Adds != nil {
+		v.savings(where+" adds", *s.Impact.Adds, false)
+	}
 	if o := s.Impact.Observed; o != nil && o.ClusterCost != nil {
 		v.add("%s: the cluster's cost belongs to the plan, not a step", where)
 	}

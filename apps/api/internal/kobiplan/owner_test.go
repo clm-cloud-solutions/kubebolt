@@ -1,6 +1,7 @@
 package kobiplan
 
 import (
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,5 +60,37 @@ func TestDetectOwner(t *testing.T) {
 				t.Fatalf("got %+v %q, want %+v %q", got, marker, c.want, c.marker)
 			}
 		})
+	}
+}
+
+// An Argo CD marker naming an Application the cluster does not have is what
+// a deleted Application left behind: the next marker decides, and the owner
+// says so (finding #115). Applications not read: the marker holds.
+func TestDetectOwner_StaleArgoCDMarker(t *testing.T) {
+	gitlab := ObjectFacts{
+		Labels:      map[string]string{"argocd.argoproj.io/instance": "gitlab", "app.kubernetes.io/managed-by": "Helm"},
+		Annotations: map[string]string{"meta.helm.sh/release-name": "gitlab", "meta.helm.sh/release-namespace": "gitlab"},
+	}
+	if o, _ := DetectOwner(gitlab); o.Kind != OwnerGitOps || o.Ref != "argocd:gitlab" || o.Note != "" {
+		t.Fatalf("applications not read: %+v", o)
+	}
+	gitlab.ArgoApps = map[string]bool{}
+	o, marker := DetectOwner(gitlab)
+	if o.Kind != OwnerHelm || o.Ref != "gitlab" || marker != "helm release" || !strings.Contains(o.Note, "application gitlab") {
+		t.Fatalf("no application: %+v %q", o, marker)
+	}
+	gitlab.ArgoApps = map[string]bool{"gitlab": true}
+	if o, _ := DetectOwner(gitlab); o.Kind != OwnerGitOps || o.Note != "" {
+		t.Fatalf("application present: %+v", o)
+	}
+	// An application in any namespace: the label is namespace_name.
+	ns := ObjectFacts{Labels: map[string]string{"argocd.argoproj.io/instance": "team-a_web"}, ArgoApps: map[string]bool{"team-a_web": true}}
+	if o, _ := DetectOwner(ns); o.Kind != OwnerGitOps {
+		t.Fatalf("namespaced application: %+v", o)
+	}
+	// Nothing else to go by: unknown, with the note.
+	bare := ObjectFacts{Annotations: map[string]string{"argocd.argoproj.io/tracking-id": "old:apps/Deployment:x/y"}, ArgoApps: map[string]bool{"other": true}}
+	if o, _ := DetectOwner(bare); o.Kind != OwnerUnknown || !strings.Contains(o.Note, "application old") {
+		t.Fatalf("bare stale marker: %+v", o)
 	}
 }

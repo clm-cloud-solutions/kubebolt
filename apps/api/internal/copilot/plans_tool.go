@@ -203,8 +203,9 @@ func planToolDefinitions() []ToolDefinition {
 	return []ToolDefinition{{
 		Name: "create_plan",
 		Description: "Draft a plan of changes for the current cluster, built by KubeBolt's engine: you choose kind " +
-			"and scope, never values. rightsizing: per-workload steps with risk, owner and what each frees (CPU, " +
-			"memory, its list price with OpenCost), plus exclusions and why. consolidation: which nodes each pool " +
+			"and scope, never values. rightsizing: per-workload steps that fit requests to usage both ways, with " +
+			"risk, owner, what each frees and what it adds (CPU, memory, list price with OpenCost), plus exclusions " +
+			"and why: it may reserve more than it frees, and that is a right result. consolidation: which nodes each pool " +
 			"can do without and their list price (whole cluster); ask it before judging any node yourself. Applies nothing.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -419,6 +420,14 @@ func summarizePlan(p kobiplan.Plan) map[string]interface{} {
 		if m := s.Impact.Estimated.Money; m != nil {
 			row["monthly"] = moneyLabel(*m)
 		}
+		// A raised request reserves more (finding #115): said apart, never
+		// netted against what is freed.
+		if a := s.Impact.Adds; a != nil {
+			row["adds"] = unitsLabel(a.CPUMilli, a.MemBytes)
+			if a.Money != nil {
+				row["addsMonthly"] = moneyLabel(*a.Money)
+			}
+		}
 		steps = append(steps, row)
 	}
 
@@ -450,6 +459,13 @@ func summarizePlan(p kobiplan.Plan) map[string]interface{} {
 		}
 	} else if p.Impact.Estimated.MoneyUnavailable != "" {
 		est["moneyUnavailable"] = "no OpenCost prices for this cluster, so no money figure"
+	}
+	if a := p.Impact.Adds; a != nil {
+		est["adds"] = unitsLabel(a.CPUMilli, a.MemBytes)
+		if a.Money != nil {
+			est["addsMonthly"] = moneyLabel(*a.Money)
+		}
+		est["addsNote"] = "steps that raise a request because the pods already use more than they reserve: what they reserve is said apart from what the plan frees, never netted against it"
 	}
 
 	m := map[string]interface{}{
@@ -515,16 +531,27 @@ func describeSetResources(s kobiplan.Step) string {
 	return strings.Join(parts, "; ")
 }
 
-// describeStepUsage is the usage the step's value comes from: the engine's
-// P95 over the plan's history, for the whole workload. Without it Kobi went
-// to workload metrics, whose one-minute peaks summed over the pods read
-// higher than typical load, and argued a step's value from them (29m against
-// the engine's 7m for coredns; Kobi Plans live test, 25-nov).
+// describeStepUsage is the usage the step's value comes from: what the
+// engine measured on the busiest pod over the plan's history, per container
+// — the CPU P95 and the memory peak (finding #115). Without it Kobi went to
+// workload metrics, whose one-minute peaks summed over the pods read higher
+// than typical load, and argued a step's value from them (29m against the
+// engine's 7m for coredns; Kobi Plans live test, 25-nov). A plan from before
+// kept the whole workload's P95.
 func describeStepUsage(s kobiplan.Step) string {
+	type usage struct {
+		P95  int64 `json:"p95"`
+		Peak int64 `json:"peak"`
+	}
 	var ev struct {
-		CPU  struct{ P95 int64 } `json:"cpu"`
-		Mem  struct{ P95 int64 } `json:"mem"`
-		Pods int                 `json:"pods"`
+		CPU        usage `json:"cpu"`
+		Mem        usage `json:"mem"`
+		Pods       int   `json:"pods"`
+		Containers []struct {
+			Name string `json:"name"`
+			CPU  usage  `json:"cpu"`
+			Mem  usage  `json:"mem"`
+		} `json:"containers"`
 	}
 	if json.Unmarshal(s.Evidence, &ev) != nil || ev.Pods == 0 {
 		return ""
@@ -533,8 +560,19 @@ func describeStepUsage(s kobiplan.Step) string {
 	if ev.Pods == 1 {
 		pods = "1 pod"
 	}
-	return fmt.Sprintf("P95 over the plan's history, whole workload (%s): cpu %dm, memory %dMi",
-		pods, ev.CPU.P95, ev.Mem.P95/(1024*1024))
+	if len(ev.Containers) == 0 {
+		return fmt.Sprintf("P95 over the plan's history, whole workload (%s): cpu %dm, memory %dMi",
+			pods, ev.CPU.P95, ev.Mem.P95/(1024*1024))
+	}
+	parts := make([]string, 0, len(ev.Containers))
+	for _, c := range ev.Containers {
+		mem := c.Mem.Peak
+		if mem == 0 {
+			mem = c.Mem.P95
+		}
+		parts = append(parts, fmt.Sprintf("%s: cpu P95 %dm, memory peak %dMi", c.Name, c.CPU.P95, mem/(1024*1024)))
+	}
+	return fmt.Sprintf("busiest pod over the plan's history, per pod (%s): %s", pods, strings.Join(parts, "; "))
 }
 
 // describeWebhooks: «serves 4 admission webhooks that fail closed (10 s

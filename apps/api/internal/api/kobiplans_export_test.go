@@ -69,6 +69,8 @@ func withBaselineVM(t *testing.T) *baselineVM {
 		switch {
 		case strings.HasPrefix(q, "count_over_time("):
 			v = "75" // hours with data: 3.1 days
+		case strings.HasPrefix(q, "count(node_total_hourly_cost"):
+			v = "8" // the nodes the bill pays for
 		case strings.Contains(q, "container_cpu_allocation"):
 			v = "0.01"
 		case strings.Contains(q, "node_total_hourly_cost"):
@@ -146,7 +148,12 @@ func TestPlanExportRecords(t *testing.T) {
 	// The cluster's cost is its bill: nodes, disks priced by their size, load
 	// balancers and the management fee, the parts OpenCost does not send as
 	// zero.
-	bill := vm.asked("avg_over_time((sum(node_total_hourly_cost")
+	var bill []string
+	for _, q := range vm.asked("avg_over_time((sum(node_total_hourly_cost") {
+		if strings.HasSuffix(q, "[7d:1h])") {
+			bill = append(bill, q)
+		}
+	}
 	if len(bill) != 1 || !strings.Contains(bill[0], "pv_hourly_cost") || !strings.Contains(bill[0], "pod_pvc_allocation") ||
 		!strings.Contains(bill[0], "kubecost_load_balancer_cost") || !strings.Contains(bill[0], "kubecost_cluster_management_cost") ||
 		strings.Contains(bill[0], "kubecost_network_") {
@@ -158,6 +165,14 @@ func TestPlanExportRecords(t *testing.T) {
 		if !strings.Contains(bill[0], m+`{tenant_id="org-1",cluster_id="c-dev"}`) {
 			t.Fatalf("%s is not scoped to the cluster: %s", m, bill[0])
 		}
+	}
+	// And the run-rate now, with its nodes: the other side of the bill a
+	// right-sizing plan's impact gives as context (P37).
+	if p.Baseline.ClusterRate == nil || p.Baseline.ClusterRate.Monthly != 1095 || p.Baseline.ClusterNodes != 8 {
+		t.Fatalf("run-rate baseline = %+v, %d nodes", p.Baseline.ClusterRate, p.Baseline.ClusterNodes)
+	}
+	if rate := vm.asked("[1h:5m])"); len(rate) != 1 || !strings.Contains(rate[0], `node_total_hourly_cost{tenant_id="org-1",cluster_id="c-dev"}`) {
+		t.Fatalf("run-rate query = %v", rate)
 	}
 	sb := p.Steps[0].Baseline
 	if sb == nil || sb.AllocatedCost == nil || sb.AllocatedCost.Monthly != 7.3 || sb.AllocatedCost.Currency != "usd" || sb.WindowDays != 3.1 {
@@ -179,8 +194,9 @@ func TestPlanExportRecords(t *testing.T) {
 	if code != http.StatusOK || len(out.Plan.Exports) != 2 || !out.Plan.ExportedAt.Equal(*p.ExportedAt) {
 		t.Fatalf("second export: %d %+v", code, out.Plan)
 	}
-	if got := len(vm.asked("avg_over_time((sum(node_total_hourly_cost")); got != 1 {
-		t.Fatalf("the baseline was measured %d times", got)
+	// Once: the 7-day bill and the run-rate, each a single query.
+	if got := len(vm.asked("avg_over_time((sum(node_total_hourly_cost")); got != 2 {
+		t.Fatalf("the baseline was measured %d times", got/2)
 	}
 	stored, err := kobiPlanStore().Get("org-1", "pln_a")
 	if err != nil {

@@ -6,15 +6,16 @@ import { api, ApiError } from '@/services/api'
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { KpiCard } from '@/components/shared/kpi/KpiCard'
+import { CountUp } from '@/components/shared/kpi/CountUp'
 import { BarList, KPI_COLOR, SplitBar } from '@/components/shared/kpi/MiniCharts'
 import { TD, TR_STATIC, Th } from '@/components/shared/table/Th'
 import { PlansFeedbackLink } from './PlansPreview'
 import { PlanExportModal } from './PlanExportModal'
 import { StepValuesEditor } from './StepValuesEditor'
 import { ConsolidationLink, ConsolidationPlanView } from './ConsolidationPlanView'
-import { CreatedBy, FreesSplit, ObservedImpact, PlanHeader, Pill, RISK_COLOR, Stage, StageArrow, emphasize, shortDate, shortTime } from './planParts'
+import { ChangeSplit, CreatedBy, FreesSplit, ObservedImpact, PlanHeader, Pill, RISK_COLOR, Stage, StageArrow, emphasize, shortDate, shortTime } from './planParts'
 import { useAuth } from '@/contexts/AuthContext'
-import type { KobiPlanView, PlanRisk, PlanStep } from '@/types/kobiPlans'
+import type { KobiPlanView, PlanRisk, PlanSavings, PlanStep } from '@/types/kobiPlans'
 import {
   CHECK_OUTCOME,
   verifyWindowMs,
@@ -28,7 +29,11 @@ import {
   formatCpuMilli,
   formatMemBytes,
   formatPlanMoney,
+  addedWords,
+  freedParts,
   freedUnits,
+  MINUS,
+  raises,
   historyWords,
   isConsolidation,
   ownerNote,
@@ -114,14 +119,16 @@ function PlanView({ plan }: { plan: KobiPlanView }) {
       {/* Headline row: a figure, a short label, a chart and a caption, as on
           every page. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        {est.money ? (
+        {raises(plan.impact) ? (
+          <ChangeCard plan={plan} />
+        ) : est.money ? (
           <KpiCard
             primary
             value={formatPlanMoney(est.money.monthly, est.money.currency)}
             unit="/ month"
             description="capacity it frees, at list prices"
             viz={<FreesSplit plan={plan} />}
-            caption={[freedUnits(est), 'a saving only once nodes or disks go'].filter(Boolean).join(' · ')}
+            caption={[freedUnits(est), addedWords(plan.impact.adds), 'a saving only once nodes or disks go'].filter(Boolean).join(' · ')}
           />
         ) : (
           <KpiCard
@@ -134,7 +141,7 @@ function PlanView({ plan }: { plan: KobiPlanView }) {
                 : 'capacity it frees'
             }
             viz={<FreesSplit plan={plan} />}
-            caption="no OpenCost prices · capacity only"
+            caption={['no OpenCost prices · capacity only', addedWords(plan.impact.adds)].filter(Boolean).join(' · ')}
           />
         )}
         <ObservedImpact plan={plan} />
@@ -306,7 +313,7 @@ function StepRow({
         aria-expanded={open}
         className="w-full flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-left"
       >
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 w-full">
           <span className="w-7 h-7 rounded-lg bg-kb-elevated text-[13px] font-mono text-kb-text-secondary flex items-center justify-center shrink-0">
             {step.order}
           </span>
@@ -317,7 +324,7 @@ function StepRow({
         </div>
         <div className="flex items-center gap-2.5">
           <span className="text-[13px] text-kb-text-secondary">
-            {est.money ? `frees ${formatPlanMoney(est.money.monthly, est.money.currency)}/month at list prices` : units ? `frees ${units}` : 'frees nothing'}
+            {freesWords(est, units, step.impact.adds, pods)}
           </span>
           <Pill>{step.status.toUpperCase()}</Pill>
           <ChevronDown size={16} className={`text-kb-text-tertiary transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -328,6 +335,11 @@ function StepRow({
         <div className="px-5 pb-3.5 -mt-1.5 pl-[58px] text-[12px] font-mono text-kb-text-secondary">{lines.map((l) => l.text).join(' · ')}</div>
       )}
       {note && <div className="px-5 pb-3 -mt-1 pl-[58px] text-[13px] text-kb-text-secondary">{note}</div>}
+      {step.target.owner?.note && (
+        <div className="px-5 pb-3 -mt-1 pl-[58px] text-[13px] text-kb-text-secondary">
+          {step.target.owner.note.charAt(0).toUpperCase() + step.target.owner.note.slice(1)}.
+        </div>
+      )}
 
       {open && (
         <div className="px-5 pb-4 flex flex-col gap-3">
@@ -390,12 +402,29 @@ function StepRow({
                   <span className="font-mono">{ev.webhooks.map((w) => w.name).join(', ')}</span>.
                 </div>
               )}
-              {ev && (ev.cpu || ev.mem) && (
+              {ev?.containers && ev.containers.length > 0 ? (
                 <div className="text-[12px] text-kb-text-tertiary">
-                  from the P95 of the whole workload
-                  {ev.cpu && <> · CPU {formatCpuMilli(ev.cpu.p95)}</>}
-                  {ev.mem && <> · memory {formatMemBytes(ev.mem.p95)}</>}
+                  measured on the busiest pod over 7 days
+                  {ev.containers
+                    .filter((c) => containers.includes(c.name))
+                    .map((c) => (
+                      <span key={c.name}>
+                        {' · '}
+                        {containers.length > 1 && `${c.name}: `}CPU P95 {formatCpuMilli(c.cpu.p95)}, memory peak{' '}
+                        {formatMemBytes(c.mem.peak || c.mem.p95)}
+                        {(c.cpu.capped || c.mem.capped) && ', the cut held to half'}
+                      </span>
+                    ))}
                 </div>
+              ) : (
+                ev &&
+                (ev.cpu || ev.mem) && (
+                  <div className="text-[12px] text-kb-text-tertiary">
+                    from the P95 of the whole workload
+                    {ev.cpu && <> · CPU {formatCpuMilli(ev.cpu.p95)}</>}
+                    {ev.mem && <> · memory {formatMemBytes(ev.mem.p95)}</>}
+                  </div>
+                )
               )}
               <div className="mt-1 pt-2 border-t border-kb-border text-[12px] text-kb-text-tertiary">
                 Only while the workload is unchanged:{' '}
@@ -450,4 +479,82 @@ function verifyWhen(step: PlanStep): string {
   }
   if (step.status === 'expired') return 'The workload changed before the step was applied: nothing to check.'
   return `For ${step.verification.window} after the change is applied.`
+}
+
+// freesWords is a step's line: what it frees, and what a raised request adds
+// (finding #115), at list prices when priced. Both are over every pod, where
+// the step's values are per pod: the line says over how many.
+function freesWords(est: PlanSavings, units: string | null, adds?: PlanSavings | null, pods?: number): string {
+  const frees = est.money && est.money.monthly > 0
+    ? `frees ${formatPlanMoney(est.money.monthly, est.money.currency)}/month at list prices`
+    : units
+      ? `frees ${units}`
+      : null
+  const added = addedWords(adds)
+  const line = frees && added ? `${frees} · ${added}` : frees ?? added
+  if (!line) return 'frees nothing'
+  return pods && pods > 1 ? `${line} · over ${pods} pods` : line
+}
+
+// FIGURE_WORDS: the words beside a figure in ChangeCard, set back to body text
+// inside the figure's display type.
+const FIGURE_WORDS = 'font-sans text-[15px] font-normal tracking-normal text-kb-text-secondary'
+
+// ChangeCard heads a right-sizing plan that raises requests (finding #115).
+// The plan fits requests to usage both ways, so what it frees and what it
+// reserves more stand side by side at the same size, never netted: a plan
+// that reserves more than it frees is a right answer, not a bad one.
+function ChangeCard({ plan }: { plan: KobiPlanView }) {
+  const est = plan.impact.estimated
+  const adds = plan.impact.adds ?? { cpuMilli: 0, memBytes: 0, money: null }
+  const priced = !!(est.money || adds.money)
+  const freesAny = est.cpuMilli > 0 || est.memBytes > 0
+  let freeFig: string | null
+  let addFig: string | null
+  let unit: string
+  if (priced) {
+    freeFig = est.money && est.money.monthly > 0 ? formatPlanMoney(est.money.monthly, est.money.currency) : null
+    addFig = adds.money && adds.money.monthly > 0 ? formatPlanMoney(adds.money.monthly, adds.money.currency) : null
+    unit = '/ month'
+  } else {
+    const cpu = est.cpuMilli > 0 || adds.cpuMilli > 0
+    const fmt = cpu ? formatCpuMilli : formatMemBytes
+    const f = cpu ? est.cpuMilli : est.memBytes
+    const a = cpu ? adds.cpuMilli : adds.memBytes
+    freeFig = f > 0 ? fmt(f) : null
+    addFig = a > 0 ? fmt(a) : null
+    unit = cpu ? 'CPU' : 'memory'
+  }
+  const what = freeFig && addFig ? 'capacity it frees and reserves more' : addFig ? 'capacity it reserves more' : 'capacity it frees'
+  const freed = freedUnits(est)
+  const added = freedParts(adds).join(' · ')
+  return (
+    <KpiCard
+      primary
+      // Two figures stack on purpose, each with its own words: side by side
+      // they did not fit a quarter-width card and cut the unit («/ mon…»).
+      // Each counts up on its own: the card's CountUp animates only text.
+      value={
+        <span className="flex flex-col gap-1.5 text-[0.75em]">
+          {freeFig && (
+            <span className="flex items-baseline gap-2 whitespace-nowrap">
+              <CountUp value={`${MINUS}${freeFig}`} />
+              <span className={FIGURE_WORDS}>{unit} freed</span>
+            </span>
+          )}
+          {addFig && (
+            <span className="flex items-baseline gap-2 whitespace-nowrap">
+              <CountUp value={`+\u2060${addFig}`} />
+              <span className={FIGURE_WORDS}>{unit} added</span>
+            </span>
+          )}
+        </span>
+      }
+      description={priced ? `${what}, at list prices` : what}
+      viz={<ChangeSplit plan={plan} />}
+      caption={[freed && `frees ${freed}`, added && `adds ${added}`, freesAny && 'a saving only once nodes or disks go']
+        .filter(Boolean)
+        .join(' · ')}
+    />
+  )
 }
