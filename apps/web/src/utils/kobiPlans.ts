@@ -10,6 +10,7 @@ import type {
   PlanContainerResources,
   PlanLink,
   PlanNodeBlock,
+  PlanObserved,
   PlanPoolBefore,
   PlanRemoveNodes,
   PlanExclusion,
@@ -476,7 +477,9 @@ export interface ObservedImpactCard {
   description: string
   caption: string
   highlight?: string
-  compare?: { dim: 'cpu' | 'mem'; estimated: number; measured: number }
+  // estimatedText / measuredText: the figures to show when they are not one
+  // number (a plan that frees and adds: «−150m · +680m»).
+  compare?: { dim: 'cpu' | 'mem'; estimated: number; measured: number; estimatedText?: string; measuredText?: string }
   bills?: { before: number; after: number; currency: string }
   progress?: { day: number; of: number }
 }
@@ -498,6 +501,10 @@ export function observedImpact(
   const o = plan.impact.observed
   if (o) {
     const freed = freedUnits({ cpuMilli: o.cpuMilliFreed, memBytes: o.memBytesFreed, money: null })
+    const added = freedUnits({ cpuMilli: o.cpuMilliAdded ?? 0, memBytes: o.memBytesAdded ?? 0, money: null })
+    // A plan that raises requests (finding #115) is measured both ways and
+    // never read as a saving that has not come yet.
+    const raised = raises(plan.impact) || !!added
     const bill = o.clusterCost
     if (bill) {
       const change = Math.round((bill.after - bill.before) * 100) / 100
@@ -506,16 +513,18 @@ export function observedImpact(
         value: signedPlanMoney(change, bill.currency),
         unit: '/ month',
         bills: { before: bill.before, after: bill.after, currency: bill.currency },
-        description: change < 0 ? `on the ${what}, every change on it counted` : `on the ${what}: no saving yet`,
+        description: change < 0 || raised ? `on the ${what}, every change on it counted` : `on the ${what}: no saving yet`,
         caption: [
           `${formatPlanMoney(bill.before, bill.currency)} → ${formatPlanMoney(bill.after, bill.currency)}`,
           freed && `${freed} freed`,
+          added && `${added} added`,
           measuredWords(o.windowDays),
         ]
           .filter(Boolean)
           .join(' · '),
       }
     }
+    if (raised) return observedBothWays(plan, o, freed, added)
     // Without the bill, the figure is how much of the estimate was measured:
     // the «capacity it frees» card already says the estimate, and the same
     // number twice read as two copies of one card. What was freed rides in
@@ -549,6 +558,44 @@ export function observedImpact(
     return { value: '—', description: 'observed impact', caption: `measuring · day ${day} of 7`, progress: { day, of: 7 } }
   }
   return { value: '—', description: 'observed impact', caption: baselineWords(plan) }
+}
+
+// observedBothWays is the «observed impact» card, without the bill, of a plan
+// that raises requests (finding #115): how much of the change it estimated
+// (freed and added, in the card's unit) was measured, each side said apart.
+// What OpenCost allocates is said before → after: a raise is no idle capacity.
+function observedBothWays(
+  plan: Pick<KobiPlanView, 'impact'>,
+  o: PlanObserved,
+  freed: string | null,
+  added: string | null,
+): ObservedImpactCard {
+  const est = plan.impact.estimated
+  const adds = plan.impact.adds
+  const cpu = est.cpuMilli + (adds?.cpuMilli ?? 0) + o.cpuMilliFreed + (o.cpuMilliAdded ?? 0) > 0
+  const dim: 'cpu' | 'mem' = cpu ? 'cpu' : 'mem'
+  const pick = (c: number, m: number) => (cpu ? c : m)
+  const estFreed = pick(est.cpuMilli, est.memBytes)
+  const estAdded = pick(adds?.cpuMilli ?? 0, adds?.memBytes ?? 0)
+  const measFreed = pick(o.cpuMilliFreed, o.memBytesFreed)
+  const measAdded = pick(o.cpuMilliAdded ?? 0, o.memBytesAdded ?? 0)
+  const fmt = cpu ? formatCpuMilli : formatMemBytes
+  const both = (f: number, a: number) => [f > 0 && `${MINUS}${fmt(f)}`, a > 0 && `+\u2060${fmt(a)}`].filter(Boolean).join(' · ') || fmt(0)
+  const estimated = estFreed + estAdded
+  const measured = measFreed + measAdded
+  const said = [freed && `${freed} freed`, added && `${added} added`].filter(Boolean).join(', ')
+  const cost = o.allocatedCost
+  return {
+    ...(estimated > 0 ? { value: `${Math.round((measured / estimated) * 100)}%`, unit: 'of the estimate' } : { value: '—' }),
+    description: said ? `measured: ${said}` : 'measured: no request changed',
+    compare: estimated > 0 ? { dim, estimated, measured, estimatedText: both(estFreed, estAdded), measuredText: both(measFreed, measAdded) } : undefined,
+    caption: [
+      measuredWords(o.windowDays),
+      cost
+        ? `allocated ${formatPlanMoney(cost.before, cost.currency)} → ${formatPlanMoney(cost.after, cost.currency)}/month at list prices`
+        : 'no OpenCost prices',
+    ].join(' · '),
+  }
 }
 
 // freedFigure splits what was freed into a card's figure and unit, and the

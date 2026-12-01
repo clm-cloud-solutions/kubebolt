@@ -228,3 +228,39 @@ describe('reservesMore', () => {
     expect(raises({ adds: { cpuMilli: 10, memBytes: 0, money: null } })).toBe(true)
   })
 })
+
+// Finding #115: a plan that raises requests is measured both ways, and what
+// OpenCost allocates is said before → after, never as idle capacity.
+describe('observedImpact of a plan that raises requests', () => {
+  const mi = 1024 * 1024
+  const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
+  const impact = {
+    estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) },
+    adds: { cpuMilli: 680, memBytes: 1935 * mi, money: eur(19.45) },
+  }
+  const base = { steps: [], baseline: null, exportedAt: '2026-12-01T00:00:00Z' }
+  it('compares the change it estimated, freed and added, with what was measured', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 150, memBytesFreed: 0, cpuMilliAdded: 680, memBytesAdded: 1935 * mi, allocatedCost: { before: 10, after: 14.5, currency: 'eur' } },
+      },
+    } as never)
+    expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
+    expect(card.description).toBe('measured: 150m CPU freed, 680m CPU · 1.89 Gi memory added')
+    expect(card.compare?.measuredText).toBe('\u2212\u2060150m · +\u2060680m')
+    expect(card.caption).toMatch(/^7 days measured · allocated .*10\.00 → .*14\.50\/month at list prices$/)
+  })
+  it('does not call a bill that did not fall a saving that has not come yet', () => {
+    const card = observedImpact({
+      ...base,
+      impact: {
+        ...impact,
+        observed: { measuredAt: '', windowDays: 7, cpuMilliFreed: 150, memBytesFreed: 0, cpuMilliAdded: 680, memBytesAdded: 0, clusterCost: { before: 100, after: 100, currency: 'eur', attributed: false } },
+      },
+    } as never)
+    expect(card.description).toBe('on the cluster\'s nodes, every change on it counted')
+    expect(card.caption).toContain('680m CPU added')
+  })
+})

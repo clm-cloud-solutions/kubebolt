@@ -33,6 +33,11 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - A workload with no request or limit is still not a plan step (a step needs a
     value to roll back to), but its exclusion now gives the first values the
     engine suggests instead of saying it has none.
+  - A plan's measured impact counts what its raised requests reserve more,
+    apart from what it freed: the observed impact compares both with the
+    estimate, OpenCost's allocation reads before → after (a raise is not idle
+    capacity), and a bill that did not fall is no longer «no saving yet» for a
+    plan that raises.
   - Near-limit is usage at 80 % of the limit, per pod: it used to also need the
     usage within 100Mi of the limit, summed over the pods.
   - An Argo CD label naming an Application the cluster does not have no longer

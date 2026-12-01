@@ -113,8 +113,8 @@ export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
     viz = (
       <BarList
         rows={[
-          { label: <Label>estimated</Label>, value: compare.estimated, display: fmt(compare.estimated) },
-          { label: <Label>measured</Label>, value: compare.measured, display: fmt(compare.measured) },
+          { label: <Label>estimated</Label>, value: compare.estimated, display: compare.estimatedText ?? fmt(compare.estimated) },
+          { label: <Label>measured</Label>, value: compare.measured, display: compare.measuredText ?? fmt(compare.measured) },
         ]}
       />
     )

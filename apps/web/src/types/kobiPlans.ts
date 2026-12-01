@@ -93,6 +93,9 @@ export interface PlanObserved {
   windowDays: number
   cpuMilliFreed: number
   memBytesFreed: number
+  // What raised requests reserve more, measured apart (finding #115).
+  cpuMilliAdded?: number
+  memBytesAdded?: number
   allocatedCost?: PlanCostDelta
   clusterCost?: PlanCostDelta & { attributed: boolean }
 }

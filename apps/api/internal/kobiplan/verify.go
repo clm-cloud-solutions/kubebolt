@@ -336,8 +336,9 @@ func resWord(memory bool) string {
 }
 
 // observedStep is the step's measured impact: the requests it freed (the
-// values before minus the values now, per pod, times the pods) and what
-// OpenCost allocates to the workload before and after.
+// values before minus the values now, per pod, times the pods), the requests
+// it raised the same way (finding #115: a right-sizing step goes both ways),
+// and what OpenCost allocates to the workload before and after.
 func observedStep(s Step, f StepFacts, now time.Time) *Observed {
 	params, _ := DecodeSetResources(s.Params)
 	before, _ := DecodeSetResources(s.Before)
@@ -357,14 +358,16 @@ func observedStep(s Step, f StepFacts, now time.Time) *Observed {
 			if b == nil || g == nil {
 				continue
 			}
-			freed := (milliOrBytes(*b, d.memory) - milliOrBytes(*g, d.memory)) * int64(pods)
-			if freed < 0 {
-				freed = 0
-			}
-			if d.memory {
-				o.MemBytesFreed += freed
-			} else {
-				o.CPUMilliFreed += freed
+			delta := (milliOrBytes(*b, d.memory) - milliOrBytes(*g, d.memory)) * int64(pods)
+			switch {
+			case delta > 0 && d.memory:
+				o.MemBytesFreed += delta
+			case delta > 0:
+				o.CPUMilliFreed += delta
+			case delta < 0 && d.memory:
+				o.MemBytesAdded -= delta
+			case delta < 0:
+				o.CPUMilliAdded -= delta
 			}
 		}
 	}
@@ -391,6 +394,8 @@ func (p *Plan) observedPlan(f PlanFacts, now time.Time) *Observed {
 		so := s.Impact.Observed
 		o.CPUMilliFreed += so.CPUMilliFreed
 		o.MemBytesFreed += so.MemBytesFreed
+		o.CPUMilliAdded += so.CPUMilliAdded
+		o.MemBytesAdded += so.MemBytesAdded
 		if so.WindowDays > o.WindowDays {
 			o.WindowDays = so.WindowDays
 		}

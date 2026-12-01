@@ -1,6 +1,7 @@
 package kobiplan
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +210,26 @@ func TestVerify_ObservedImpact(t *testing.T) {
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A right-sizing step goes both ways (finding #115): what it lowered is
+// measured as freed and what it raised as added, apart, never netted.
+func TestObservedStep_MeasuresARaiseApart(t *testing.T) {
+	s := Step{
+		Params: json.RawMessage(`{"containers":[{"container":"agent","requests":{"cpu":"50m","memory":"250Mi"}}]}`),
+		Before: json.RawMessage(`{"containers":[{"container":"agent","requests":{"cpu":"100m","memory":"64Mi"}}]}`),
+	}
+	live := liveValues(`{"containers":[{"container":"agent","requests":{"cpu":"50m","memory":"250Mi"}}]}`)
+	o := observedStep(s, StepFacts{Live: live, Pods: 8, WindowDays: 7}, t0)
+	if o.CPUMilliFreed != 400 || o.CPUMilliAdded != 0 || o.MemBytesFreed != 0 || o.MemBytesAdded != 8*186<<20 {
+		t.Fatalf("observed = %+v", o)
+	}
+
+	p := Plan{Steps: []Step{{Status: StepVerified, Impact: Impact{Observed: o}}, {Status: StepVerified, Impact: Impact{Observed: &Observed{CPUMilliAdded: 120}}}}}
+	po := p.observedPlan(PlanFacts{}, t0)
+	if po == nil || po.CPUMilliFreed != 400 || po.CPUMilliAdded != 120 || po.MemBytesAdded != 8*186<<20 {
+		t.Fatalf("plan observed = %+v", po)
 	}
 }
 

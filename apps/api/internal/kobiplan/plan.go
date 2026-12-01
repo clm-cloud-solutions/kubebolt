@@ -164,6 +164,10 @@ type Observed struct {
 	WindowDays    int       `json:"windowDays"`
 	CPUMilliFreed int64     `json:"cpuMilliFreed"`
 	MemBytesFreed int64     `json:"memBytesFreed"`
+	// CPUMilliAdded and MemBytesAdded are what raised requests reserve more,
+	// measured the same way (finding #115): said apart, never netted.
+	CPUMilliAdded int64 `json:"cpuMilliAdded,omitempty"`
+	MemBytesAdded int64 `json:"memBytesAdded,omitempty"`
 	// AllocatedCost is what OpenCost assigns to the workload: the larger of
 	// request and usage, times the node's price. Nil without OpenCost.
 	AllocatedCost *CostDelta `json:"allocatedCost,omitempty"`
