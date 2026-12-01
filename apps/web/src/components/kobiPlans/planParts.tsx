@@ -112,6 +112,7 @@ export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
     const fmt = compare.dim === 'cpu' ? formatCpuMilli : formatMemBytes
     viz = (
       <BarList
+        color={compare.tone === 'added' ? KPI_COLOR.info : compare.tone === 'both' ? KPI_COLOR.muted : undefined}
         rows={[
           { label: <Label>estimated</Label>, value: compare.estimated, display: compare.estimatedText ?? fmt(compare.estimated) },
           { label: <Label>measured</Label>, value: compare.measured, display: compare.measuredText ?? fmt(compare.measured) },
@@ -145,7 +146,9 @@ export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
 
 // Label: one width for a comparison's labels, so its bars start together.
 function Label({ children }: { children: React.ReactNode }) {
-  return <span className="inline-block w-[66px]">{children}</span>
+  // In characters: a fixed pixel width cut «estimated» once the text floor
+  // or the density setting grew the type.
+  return <span className="inline-block w-[9.5ch]">{children}</span>
 }
 
 // FreesSplit: the «capacity it frees» chart. What the plan's workloads

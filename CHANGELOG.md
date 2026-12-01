@@ -37,7 +37,9 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     apart from what it freed: the observed impact compares both with the
     estimate, OpenCost's allocation reads before → after (a raise is not idle
     capacity), and a bill that did not fall is no longer «no saving yet» for a
-    plan that raises.
+    plan that raises. Until a plan is done, the card shows what its steps
+    measured so far and how many of them that is («2 of 7 steps measured»),
+    instead of a fixed seven-day counter.
   - Near-limit is usage at 80 % of the limit, per pod: it used to also need the
     usage within 100Mi of the limit, summed over the pods.
   - An Argo CD label naming an Application the cluster does not have no longer
