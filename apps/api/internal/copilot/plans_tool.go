@@ -350,6 +350,7 @@ const (
 	planNoteMonthly      = "The list price of the capacity the plan frees, not a saving: the cluster's bill falls only when nodes or disks are removed; until then the freed capacity is idle the cluster still pays for."
 	planNoteNodesMonthly = "The list price of the nodes the plan suggests removing: the bill falls by it only once they are gone and the pool stays smaller, and by less with Savings Plans, reservations or committed-use discounts."
 	planNoteDependsOn    = "Computed on the requests the live right-sizing plan leaves: today's requests free fewer nodes, so the pool step waits until that plan's steps are applied."
+	planNoteShortfalls   = "Pools that cannot lose a node today: if the largest failed, its pods would not fit on the others, by the figures given (today's requests and use, before any change). A risk the plan found, not a step: say it before the steps, as the kobi-plans-consolidation procedure says."
 	maxPlanStepsShown    = 20
 	maxPlanExcludedNamed = 10
 )
@@ -484,6 +485,14 @@ func summarizePlan(p kobiplan.Plan) map[string]interface{} {
 	}
 	if len(p.DependsOn) > 0 {
 		m["dependsOn"] = planNoteDependsOn
+	}
+	if len(p.Shortfalls) > 0 {
+		pools := make([]string, 0, len(p.Shortfalls))
+		for _, sf := range p.Shortfalls {
+			pools = append(pools, fmt.Sprintf("%s (%d nodes): %s", sf.Pool, sf.Nodes, kobiplan.ShortfallWords(sf.CPUMilli, sf.MemBytes, sf.Nodes-1)))
+		}
+		m["cannotLoseANode"] = pools
+		m["cannotLoseANodeNote"] = planNoteShortfalls
 	}
 	if len(p.Steps) > maxPlanStepsShown {
 		m["stepsNote"] = fmt.Sprintf("first %d of %d steps, in the plan's order", maxPlanStepsShown, len(p.Steps))

@@ -15,6 +15,7 @@ import type {
   PlanRemoveNodes,
   PlanExclusion,
   PlanOwner,
+  PlanPoolShortfall,
   PlanRisk,
   PlanSavings,
   PlanSetResources,
@@ -143,6 +144,18 @@ export function formatMemBytes(b: number): string {
   const mi = b / (1024 * 1024)
   if (mi >= 1024) return `${(mi / 1024).toFixed(2).replace(/\.?0+$/, '')} Gi`
   return `${Math.round(mi)} Mi`
+}
+
+// shortfallWords: what a pool lacks to lose its largest node (P35), rounded
+// up like the server's words: what is missing is never said smaller.
+export function shortfallWords(sf: PlanPoolShortfall): string {
+  const up2 = (v: number) => (Math.ceil(v * 100 - 1e-9) / 100).toFixed(2).replace(/\.?0+$/, '')
+  const parts: string[] = []
+  const cpu = sf.cpuMilli ?? 0
+  if (cpu > 0) parts.push(`${cpu >= 1000 ? `${up2(cpu / 1000)} cores` : `${Math.ceil(cpu)}m`} of CPU`)
+  const mi = (sf.memBytes ?? 0) / (1024 * 1024)
+  if (mi > 0) parts.push(`${mi >= 1024 ? `${up2(mi / 1024)} Gi` : `${Math.ceil(mi)} Mi`} of memory`)
+  return `If its largest node failed, its pods would need ${parts.join(' and ')} more than the other ${sf.nodes - 1} can allocate, and some would wait for room.`
 }
 
 // formatPlanMoney writes the plan's amount as it is stored, in its currency.

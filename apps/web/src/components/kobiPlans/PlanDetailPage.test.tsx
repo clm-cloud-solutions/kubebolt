@@ -269,6 +269,15 @@ describe('PlanDetailPage', () => {
     expect(screen.queryByText('Edit values')).not.toBeInTheDocument()
   })
 
+  it('warns, with figures, about a pool that cannot lose a node today (P35)', async () => {
+    getPlan.mockResolvedValue(consolidationPlan({ shortfalls: [{ pool: 'batch', nodes: 3, cpuMilli: 1300, memBytes: 4.75 * 1024 ** 3 }] }))
+    renderPage()
+    expect(await screen.findByText("Pool batch can't lose a node today")).toBeInTheDocument()
+    expect(
+      screen.getByText(/If its largest node failed, its pods would need 1\.3 cores of CPU and 4\.75 Gi of memory more than the other 2 can allocate, and some would wait for room\. Measured on today's requests and use, before any change; the plan takes no node from it\./),
+    ).toBeInTheDocument()
+  })
+
   it('links a right-sizing plan to the consolidation that removes the node, or offers to ask Kobi for one', async () => {
     const rs = kyvernoPlan({ status: 'exported', effectiveStatus: 'exported' })
     getPlan.mockResolvedValue({

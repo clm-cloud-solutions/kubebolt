@@ -446,4 +446,7 @@ type Plan struct {
 	// a consolidation plan computed on the requests a live right-sizing plan
 	// leaves. Its steps wait until those changes are in the cluster.
 	DependsOn []string `json:"dependsOn,omitempty"`
+	// Shortfalls are the pools of a consolidation plan that cannot lose their
+	// largest node today (P35): a warning with figures, never a step.
+	Shortfalls []PoolShortfall `json:"shortfalls,omitempty"`
 }

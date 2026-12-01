@@ -23,6 +23,7 @@ import {
   valueRange,
   valuesBody,
   workloadName,
+  shortfallWords,
 } from './kobiPlans'
 import { kyvernoPlan } from '@/components/kobiPlans/planFixture'
 
@@ -352,5 +353,18 @@ describe('observedImpact of a finished right-sizing plan', () => {
     } as never)
     expect(card.value).toBe('100%')
     expect(card.caption).toMatch(/· cluster bill .*1,181\.69 → .*1,700\.32\/month, every change counted$/)
+  })
+})
+
+describe('shortfallWords', () => {
+  it('says what a pool lacks, rounded up like the server', () => {
+    expect(shortfallWords({ pool: 'general', nodes: 3, cpuMilli: 1300, memBytes: 4.75 * 1024 ** 3 })).toBe(
+      'If its largest node failed, its pods would need 1.3 cores of CPU and 4.75 Gi of memory more than the other 2 can allocate, and some would wait for room.',
+    )
+    expect(shortfallWords({ pool: 'general', nodes: 4, memBytes: 300 * 1024 ** 2 + 1 })).toBe(
+      'If its largest node failed, its pods would need 301 Mi of memory more than the other 3 can allocate, and some would wait for room.',
+    )
+    expect(shortfallWords({ pool: 'general', nodes: 3, cpuMilli: 1001, memBytes: 10 * 1024 ** 3 })).toContain('1.01 cores of CPU and 10 Gi of memory')
+    expect(shortfallWords({ pool: 'general', nodes: 3, cpuMilli: 999 })).toContain('need 999m of CPU more')
   })
 })

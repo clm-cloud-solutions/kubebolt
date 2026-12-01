@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -65,6 +67,16 @@ const ConsolidationWindow = "7d"
 // FullWindowDays is the usage history a verdict wants; less is low
 // confidence.
 const FullWindowDays = 7
+
+// PoolShortfall is a pool that cannot lose its largest node today: with it
+// gone, what the pods need beyond what the other nodes can allocate. It is
+// measured on today's requests and use, before any removal or right-sizing.
+type PoolShortfall struct {
+	Pool     string `json:"pool"`
+	Nodes    int    `json:"nodes"`
+	CPUMilli int64  `json:"cpuMilli,omitempty"`
+	MemBytes int64  `json:"memBytes,omitempty"`
+}
 
 // RemoveNodesParams is a consolidation step's change: the nodes it suggests
 // taking out of the pool, least loaded first. No prices: they move with the
@@ -220,6 +232,9 @@ func BuildConsolidation(in ConsolidationInput) (Plan, error) {
 	var money float64
 	priced := true
 	for i, v := range current {
+		if sf := v.Shortfall; sf != nil {
+			p.Shortfalls = append(p.Shortfalls, PoolShortfall{Pool: poolName(v.Pool), Nodes: v.Nodes, CPUMilli: sf.CPUMilli, MemBytes: sf.MemBytes})
+		}
 		scenario := ScenarioCurrent
 		today := len(v.Removable)
 		if planned != nil && len(planned[i].Removable) > today {
@@ -265,6 +280,7 @@ func BuildConsolidation(in ConsolidationInput) (Plan, error) {
 		p.DependsOn = append([]string(nil), in.DependsOn...)
 	}
 	sort.SliceStable(p.Excluded, func(i, j int) bool { return p.Excluded[i].Target.Name < p.Excluded[j].Target.Name })
+	sort.SliceStable(p.Shortfalls, func(i, j int) bool { return p.Shortfalls[i].Pool < p.Shortfalls[j].Pool })
 	p.ContentHash = ContentHash(p)
 	return p, p.Validate()
 }
@@ -351,10 +367,54 @@ func poolExclusion(t Target, v PoolVerdict) Exclusion {
 		}
 	default:
 		e.Reason = ReasonPoolHeadroom
+		if sf := v.Shortfall; sf != nil {
+			e.Detail = fmt.Sprintf("%s: %s. It cannot lose a node today, so none can go",
+				countWords(v.Nodes, "node", "nodes"), ShortfallWords(sf.CPUMilli, sf.MemBytes, sf.Others))
+			break
+		}
 		e.Detail = fmt.Sprintf("%s: no node's pods fit on the others under %d%% of their allocatable while still leaving room to lose one",
 			countWords(v.Nodes, "node", "nodes"), int(ConsolidationCeiling*100))
 	}
 	return e
+}
+
+// ShortfallWords says what a pool lacks to lose its largest node: «if its
+// largest node went, its pods would need 1.5 cores of CPU and 2.25 Gi of
+// memory more than the other 2 can allocate».
+func ShortfallWords(cpuMilli, memBytes int64, others int) string {
+	var parts []string
+	if cpuMilli > 0 {
+		parts = append(parts, CPUWords(cpuMilli)+" of CPU")
+	}
+	if memBytes > 0 {
+		parts = append(parts, MemWords(memBytes)+" of memory")
+	}
+	return fmt.Sprintf("if its largest node went, its pods would need %s more than the other %d can allocate", strings.Join(parts, " and "), others)
+}
+
+// CPUWords writes millicores the way the screens do: «250m», «1.5 cores».
+// Rounded up: what a pool lacks is never said smaller.
+func CPUWords(m int64) string {
+	if m >= 1000 {
+		return upTo2(float64(m)/1000) + " cores"
+	}
+	return fmt.Sprintf("%dm", m)
+}
+
+// MemWords writes bytes in binary units, from a Gi up to two decimals, never
+// a four-digit Mi: «512 Mi», «2.25 Gi». Rounded up, like CPUWords.
+func MemWords(b int64) string {
+	mi := float64(b) / (1 << 20)
+	if mi >= 1024 {
+		return upTo2(mi/1024) + " Gi"
+	}
+	return fmt.Sprintf("%d Mi", int64(math.Ceil(mi)))
+}
+
+// upTo2: rounded up to two decimals, without trailing zeros.
+func upTo2(v float64) string {
+	v = math.Ceil(v*100-1e-9) / 100
+	return strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(v, 'f', 2, 64), "0"), ".")
 }
 
 // BlockWords says why a node cannot be emptied.
