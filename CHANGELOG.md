@@ -33,6 +33,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - A workload with no request or limit is still not a plan step (a step needs a
     value to roll back to), but its exclusion now gives the first values the
     engine suggests instead of saying it has none.
+  - Right-sizing reads the 7 days of usage at most once an hour per cluster,
+    in the background: a page no longer waits on those queries (measured at
+    about 2.75 s of VictoriaMetrics on an 800-pod cluster) except the first
+    time a cluster is read, and readers arriving together share one read.
+    Requests and limits are read live, so an applied step shows on the next
+    read. Its queries have their own client (`rightsizing`) with its own
+    timeout, apart from the dashboards' 15 s.
   - A plan's measured impact counts what its raised requests reserve more,
     apart from what it freed: the observed impact compares both with the
     estimate, OpenCost's allocation reads before → after (a raise is not idle

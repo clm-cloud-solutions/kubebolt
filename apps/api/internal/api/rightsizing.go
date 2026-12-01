@@ -5,8 +5,6 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"strconv"
-	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -54,52 +52,31 @@ var (
 	rightSizingWindowQuery = `count_over_time((count(container_cpu_usage_seconds_total))[7d:1h])`
 )
 
-// The P95 queries are 7-day subqueries — heavy. The answer does not move
-// minute to minute, so one computation per (org, cluster) serves every reader
-// for rightSizingTTL: the screens poll and the tool may be called repeatedly.
-const rightSizingTTL = 5 * time.Minute
-
-type rightSizingEntry struct {
-	at  time.Time
-	res rightsizing.Result
-}
-
-var rightSizingCache sync.Map // "tenant|clusterUID" → rightSizingEntry
-
-// computeRightSizing runs the three queries confined to the caller's org and
-// the request's cluster and applies the rules to the connector's workloads.
+// computeRightSizing applies the rules to the connector's workloads as they
+// are now, with the usage of the caller's org and the request's cluster
+// (rightsizing_usage.go: read at most once an hour, never inside a page's
+// request once a cluster has been read).
 func (h *handlers) computeRightSizing(ctx context.Context, conn *cluster.Connector) (rightsizing.Result, error) {
 	res, _, err := h.computeRightSizingAt(ctx, conn)
 	return res, err
 }
 
-// computeRightSizingAt is computeRightSizing with the moment the answer was
-// computed, which a cached answer predates (a plan's engine.computedAt).
+// computeRightSizingAt is computeRightSizing with the hour its usage was read
+// at (a plan's engine.computedAt).
 func (h *handlers) computeRightSizingAt(ctx context.Context, conn *cluster.Connector) (rightsizing.Result, time.Time, error) {
 	uid := h.activeClusterUID(ctx)
 	tenant := metricsTenantPinCtx(ctx)
-	minHours := h.rightSizingMinHistoryHours(ctx)
-	// The minimum is part of the key: a platform admin lowering it sees the
-	// change on the next read, not after the cached answer expires.
-	key := tenant + "|" + uid + "|" + strconv.Itoa(minHours)
-	if v, ok := rightSizingCache.Load(key); ok {
-		if e := v.(rightSizingEntry); time.Since(e.at) < rightSizingTTL {
-			return e.res, e.at, nil
-		}
-	}
 	scope := func(q string) string { return scopeQueryByTenant(scopeQueryByCluster(q, uid), tenant) }
-
-	in, err := readRightSizingInputs(ctx, scope)
+	usage, err := rightSizingUsage.get(tenant+"|"+uid, func() (*usageSnapshot, error) {
+		return readUsage(ctx, scope, time.Now())
+	})
 	if err != nil {
 		return rightsizing.Result{}, time.Time{}, err
 	}
-	res := rightsizing.Evaluate(rightSizingWorkloads(conn),
-		usageIndex(in.cpu, nil, 1000), // cores → millicores
-		usageIndex(in.mem, in.memPeak, 1), in.windowDays, minHours)
+	// The minimum history is applied on every read: lowering it shows at once.
+	res := rightsizing.Evaluate(rightSizingWorkloads(conn), usage.cpu, usage.mem, usage.windowDays, h.rightSizingMinHistoryHours(ctx))
 	res.MarkProviderManaged(providerManagedWorkloads(conn))
-	at := time.Now().UTC()
-	rightSizingCache.Store(key, rightSizingEntry{at: at, res: res})
-	return res, at, nil
+	return res, usage.at, nil
 }
 
 // providerManagedWorkloads names, by the engine's key, the workloads a cloud
@@ -147,19 +124,20 @@ type rightSizingInputs struct {
 // that one query made the gate answer "still collecting" (no recommendations)
 // over a cluster with weeks of data, and the cache kept that answer for the
 // whole TTL. Only an empty answer means there is no history.
-func readRightSizingInputs(ctx context.Context, scope func(string) string) (rightSizingInputs, error) {
+func readRightSizingInputs(ctx context.Context, scope func(string) string, at time.Time) (rightSizingInputs, error) {
 	var in rightSizingInputs
 	var err error
-	if in.cpu, err = runInstantQuery(ctx, scope(rightSizingCPUQuery)); err != nil {
+	query := func(q string) ([]vmRow, error) { return runInstantQueryWith(ctx, rightSizingHTTPClient, scope(q), at) }
+	if in.cpu, err = query(rightSizingCPUQuery); err != nil {
 		return rightSizingInputs{}, err
 	}
-	if in.mem, err = runInstantQuery(ctx, scope(rightSizingMemQuery)); err != nil {
+	if in.mem, err = query(rightSizingMemQuery); err != nil {
 		return rightSizingInputs{}, err
 	}
-	if in.memPeak, err = runInstantQuery(ctx, scope(rightSizingMemPeakQuery)); err != nil {
+	if in.memPeak, err = query(rightSizingMemPeakQuery); err != nil {
 		return rightSizingInputs{}, err
 	}
-	rows, err := runInstantQuery(ctx, scope(rightSizingWindowQuery))
+	rows, err := query(rightSizingWindowQuery)
 	if err != nil {
 		return rightSizingInputs{}, err
 	}

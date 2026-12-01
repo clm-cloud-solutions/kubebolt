@@ -31,6 +31,9 @@ var (
 	platformHTTPClient = opsmetrics.VMClient("platform", 15*time.Second)
 	kobiMetricsClient  = opsmetrics.VMClient("kobi", 15*time.Second)
 	promWriteClient    = opsmetrics.VMClient("remote_write", 15*time.Second)
+	// Right-sizing's usage reads run outside any page's request, once an hour
+	// at most (rightsizing_usage.go): their own label and a longer timeout.
+	rightSizingHTTPClient = opsmetrics.VMClient("rightsizing", rightSizingQueryTimeout)
 )
 
 // activeClusterUID returns the kube-system UID of the cluster this
