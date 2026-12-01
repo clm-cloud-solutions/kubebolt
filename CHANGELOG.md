@@ -8,6 +8,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A pod that has just started no longer inflates right-sizing.** The
+  busiest pod's CPU P95 over a few samples is its start-up burst: a pod an
+  hour old read 98m where it uses 8m, and set its workload's request to
+  120m. Only pods with at least the minimum history (the same setting the
+  cluster needs) count, for the CPU P95, the memory P95 and the peak; a
+  workload none of whose pods has it yet gets no recommendation. The
+  measured usage is rounded up as well: rounded to the nearest, a CPU P95
+  of 100.226m read as 100m and its new request came out at 120m, under the
+  120.27m the rule asks for.
+
+- **Right-sizing raises a request the pods exceed by a quarter, however small
+  the raise.** A raise under 50m / 100Mi per pod was never suggested, so a
+  container using 1.9× a 64Mi request went unflagged: raising it was 76Mi.
+  Under memory pressure such a pod is the first one evicted, whatever the
+  size. A raise is now suggested when it reaches the floor or when the usage
+  is 25 % or more over the request; cuts keep the floor.
+
 - **Right-sizing no longer recommends values under what workloads use.** A plan
   reviewed against 30 days of usage held its measurements, but its rules cut
   too far: values under a pod's own P95 or peak, a memory request cut to 10Mi,

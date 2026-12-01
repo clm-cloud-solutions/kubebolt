@@ -34,6 +34,8 @@ func TestEvaluateCPU_Rules(t *testing.T) {
 		{"over, the minimum keeps it above the floor", 70, 0, 1, OK, 0, 0, false},
 		{"under its usage", 100, 0, 300, Under, 360, 0, false},
 		{"under its usage by less than the floor", 100, 0, 120, OK, 0, 0, false},
+		// P34: 10m asked, 26m used: the raise is 30m, under the floor, but
+		// the usage is 2.6× the request.
 		{"no specs with usage", 0, 0, 300, NoSpecs, 360, 0, false},
 		{"no specs, idle", 0, 0, 5, OK, 0, 0, false},
 		{"healthy", 500, 1000, 300, OK, 0, 0, false},
@@ -70,6 +72,11 @@ func TestEvaluateMemory_Rules(t *testing.T) {
 		// its usage; both move.
 		{"near limit and under", 256 * mi, 768 * mi, 669 * mi, 670 * mi, NearLimit, 780 * mi, 1010 * mi, false},
 		{"under its usage", 512 * mi, 4096 * mi, 875 * mi, 1045 * mi, Under, 1210 * mi, 0, false},
+		// P34: 64Mi asked, a 119Mi peak: raising it is 76Mi, under the
+		// floor, but the pod uses 1.9× what it reserves.
+		{"under by less than the floor, 25 % over its request", 64 * mi, 0, 90 * mi, 119 * mi, Under, 140 * mi, 0, false},
+		// 70Mi asked, an 82Mi peak: 17 % over, a raise of 30Mi: left alone.
+		{"a little over its request", 70 * mi, 0, 75 * mi, 82 * mi, OK, 0, 0, false},
 		{"no peak read: the P95 stands in", 1024 * mi, 0, 100 * mi, 0, Over, 512 * mi, 0, true},
 		{"no specs with usage", 0, 0, 1500 * mi, 1700 * mi, NoSpecs, 1960 * mi, 0, false},
 	} {

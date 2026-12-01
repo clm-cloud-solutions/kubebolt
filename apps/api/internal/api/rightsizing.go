@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,21 +38,41 @@ func rightSizingContainerQuery(perSeries func(matcher string) string) string {
 		`)`
 }
 
-var (
-	rightSizingCPUQuery = rightSizingContainerQuery(func(m string) string {
-		return `quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{` + m + `}[5m])[7d:5m])`
+// withHistory keeps one pod's measure only when the pod has at least the
+// minimum history inside the 7 days: the hours its series has samples. A pod
+// that has just started measures its start-up: its CPU P95 over a few samples
+// is the start-up burst (an OpenCost pod an hour old read 98m, then 8m), and
+// as the busiest pod it set the whole workload's value. The minimum is the
+// cluster's own (Settings › General): no third span next to the 7 days. A
+// workload none of whose pods has it yet gets no recommendation, as a
+// cluster without the history gets none.
+func withHistory(measure, metric, matcher string, minHours int) string {
+	return fmt.Sprintf(`(%s and count_over_time(%s{%s}[7d:1h]) >= %d)`, measure, metric, matcher, minHours)
+}
+
+func rightSizingCPUQuery(minHours int) string {
+	return rightSizingContainerQuery(func(m string) string {
+		return withHistory(`quantile_over_time(0.95, rate(container_cpu_usage_seconds_total{`+m+`}[5m])[7d:5m])`, "container_cpu_usage_seconds_total", m, minHours)
 	})
-	rightSizingMemQuery = rightSizingContainerQuery(func(m string) string {
-		return `quantile_over_time(0.95, container_memory_working_set_bytes{` + m + `}[7d])`
+}
+
+func rightSizingMemQuery(minHours int) string {
+	return rightSizingContainerQuery(func(m string) string {
+		return withHistory(`quantile_over_time(0.95, container_memory_working_set_bytes{`+m+`}[7d])`, "container_memory_working_set_bytes", m, minHours)
 	})
-	// The memory peak sizes a memory request (P30): memory cannot be taken
-	// back, so a request under the peak invites an eviction.
-	rightSizingMemPeakQuery = rightSizingContainerQuery(func(m string) string {
-		return `max_over_time(container_memory_working_set_bytes{` + m + `}[7d])`
+}
+
+// rightSizingMemPeakQuery: the memory peak sizes a memory request (P30):
+// memory cannot be taken back, so a request under the peak invites an
+// eviction.
+func rightSizingMemPeakQuery(minHours int) string {
+	return rightSizingContainerQuery(func(m string) string {
+		return withHistory(`max_over_time(container_memory_working_set_bytes{`+m+`}[7d])`, "container_memory_working_set_bytes", m, minHours)
 	})
-	// How many hours of usage history the P95 really spans (1h buckets over 7d).
-	rightSizingWindowQuery = `count_over_time((count(container_cpu_usage_seconds_total))[7d:1h])`
-)
+}
+
+// How many hours of usage history the P95 really spans (1h buckets over 7d).
+var rightSizingWindowQuery = `count_over_time((count(container_cpu_usage_seconds_total))[7d:1h])`
 
 // computeRightSizing applies the rules to the connector's workloads as they
 // are now, with the usage of the caller's org and the request's cluster
@@ -67,14 +89,16 @@ func (h *handlers) computeRightSizingAt(ctx context.Context, conn *cluster.Conne
 	uid := h.activeClusterUID(ctx)
 	tenant := metricsTenantPinCtx(ctx)
 	scope := func(q string) string { return scopeQueryByTenant(scopeQueryByCluster(q, uid), tenant) }
-	usage, err := rightSizingUsage.get(tenant+"|"+uid, func() (*usageSnapshot, error) {
-		return readUsage(ctx, scope, time.Now())
+	// The minimum history decides which pods count (withHistory): it is part
+	// of the key, so a changed setting reads again at once.
+	minHours := h.rightSizingMinHistoryHours(ctx)
+	usage, err := rightSizingUsage.get(tenant+"|"+uid+"|"+strconv.Itoa(minHours), func() (*usageSnapshot, error) {
+		return readUsage(ctx, scope, time.Now(), minHours)
 	})
 	if err != nil {
 		return rightsizing.Result{}, time.Time{}, err
 	}
-	// The minimum history is applied on every read: lowering it shows at once.
-	res := rightsizing.Evaluate(rightSizingWorkloads(conn), usage.cpu, usage.mem, usage.windowDays, h.rightSizingMinHistoryHours(ctx))
+	res := rightsizing.Evaluate(rightSizingWorkloads(conn), usage.cpu, usage.mem, usage.windowDays, minHours)
 	res.MarkProviderManaged(providerManagedWorkloads(conn))
 	return res, usage.at, nil
 }
@@ -124,17 +148,17 @@ type rightSizingInputs struct {
 // that one query made the gate answer "still collecting" (no recommendations)
 // over a cluster with weeks of data, and the cache kept that answer for the
 // whole TTL. Only an empty answer means there is no history.
-func readRightSizingInputs(ctx context.Context, scope func(string) string, at time.Time) (rightSizingInputs, error) {
+func readRightSizingInputs(ctx context.Context, scope func(string) string, at time.Time, minHours int) (rightSizingInputs, error) {
 	var in rightSizingInputs
 	var err error
 	query := func(q string) ([]vmRow, error) { return runInstantQueryWith(ctx, rightSizingHTTPClient, scope(q), at) }
-	if in.cpu, err = query(rightSizingCPUQuery); err != nil {
+	if in.cpu, err = query(rightSizingCPUQuery(minHours)); err != nil {
 		return rightSizingInputs{}, err
 	}
-	if in.mem, err = query(rightSizingMemQuery); err != nil {
+	if in.mem, err = query(rightSizingMemQuery(minHours)); err != nil {
 		return rightSizingInputs{}, err
 	}
-	if in.memPeak, err = query(rightSizingMemPeakQuery); err != nil {
+	if in.memPeak, err = query(rightSizingMemPeakQuery(minHours)); err != nil {
 		return rightSizingInputs{}, err
 	}
 	rows, err := query(rightSizingWindowQuery)
@@ -162,17 +186,25 @@ func usageIndex(p95, peak []vmRow, scale float64) map[string]rightsizing.Usage {
 	out := make(map[string]rightsizing.Usage, len(p95))
 	for _, r := range p95 {
 		if k := key(r); k != "" {
-			out[k] = rightsizing.Usage{P95: int64(r.Value*scale + 0.5)}
+			out[k] = rightsizing.Usage{P95: measuredUp(r.Value * scale)}
 		}
 	}
 	for _, r := range peak {
 		k := key(r)
 		if u, ok := out[k]; ok {
-			u.Peak = int64(r.Value*scale + 0.5)
+			u.Peak = measuredUp(r.Value * scale)
 			out[k] = u
 		}
 	}
 	return out
+}
+
+// measuredUp turns a measured usage into whole units, rounded up: rounded to
+// the nearest it read 100.226m as 100m, and the new request (×1.2, 120m) came
+// out under the P95's own 120.27m. The slack absorbs float noise (0.123 cores
+// is 123.00000000000001m, still 123).
+func measuredUp(v float64) int64 {
+	return int64(math.Ceil(v - 1e-6))
 }
 
 // rightSizingWorkloads is every Deployment, StatefulSet and DaemonSet with

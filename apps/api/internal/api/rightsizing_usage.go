@@ -124,11 +124,11 @@ func (c *usageCache) start(key string, e *usageEntry, read func() (*usageSnapsho
 // readUsage runs the usage queries at the last full hour, on a context of its
 // own: the page that asked may be gone by the time they answer, and the
 // answer still serves the next one.
-func readUsage(ctx context.Context, scope func(string) string, now time.Time) (*usageSnapshot, error) {
+func readUsage(ctx context.Context, scope func(string) string, now time.Time, minHours int) (*usageSnapshot, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rightSizingQueryTimeout)
 	defer cancel()
 	at := now.UTC().Truncate(time.Hour)
-	in, err := readRightSizingInputs(ctx, scope, at)
+	in, err := readRightSizingInputs(ctx, scope, at, minHours)
 	if err != nil {
 		return nil, err
 	}

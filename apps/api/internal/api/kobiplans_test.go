@@ -19,10 +19,16 @@ import (
 // (finding #115): no sum across pods or containers, and the scoping reaches
 // both of their selectors.
 func TestRightSizingQueries_PerContainerAndScoped(t *testing.T) {
-	for name, q0 := range map[string]string{"cpu": rightSizingCPUQuery, "mem": rightSizingMemQuery, "peak": rightSizingMemPeakQuery} {
+	for name, q0 := range map[string]string{"cpu": rightSizingCPUQuery(48), "mem": rightSizingMemQuery(48), "peak": rightSizingMemPeakQuery(48)} {
 		q := scopeQueryByCluster(q0, "c-uid")
-		if n := strings.Count(q, `{cluster_id="c-uid",`); n != 2 {
-			t.Errorf("%s: %d scoped selectors in %s, want 2", name, n, q)
+		// Each branch reads the measure and its pod's hours of history.
+		if n := strings.Count(q, `{cluster_id="c-uid",`); n != 4 {
+			t.Errorf("%s: %d scoped selectors in %s, want 4", name, n, q)
+		}
+		// A pod counts only with the minimum history: a pod that just
+		// started measures its start-up.
+		if n := strings.Count(q, `[7d:1h]) >= 48)`); n != 2 {
+			t.Errorf("%s: %d history filters in %s, want 2", name, n, q)
 		}
 		for _, want := range []string{"max by (namespace, workload_kind, workload_name, container)", `container!=""`, `"workload_kind", "Deployment", "workload_kind", "ReplicaSet"`} {
 			if !strings.Contains(q, want) {
@@ -45,6 +51,12 @@ func TestUsageIndex(t *testing.T) {
 	}
 	if u := idx["ns/Deployment/web/app"]; u.P95 != 123 || u.Peak != 500 {
 		t.Errorf("usage = %+v", u)
+	}
+	// Rounded up, never to the nearest: a P95 of 100.226m is 101m, so the
+	// new request covers it (101 × 1.2 → 130m, not 120m under 120.27m).
+	up := usageIndex([]vmRow{row("app", 0.100226)}, nil, 1000)
+	if u := up["ns/Deployment/web/app"]; u.P95 != 101 {
+		t.Errorf("a P95 of 100.226m read as %dm, want 101m", u.P95)
 	}
 }
 
