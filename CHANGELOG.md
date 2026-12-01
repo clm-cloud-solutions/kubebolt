@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Right-sizing raises a request the pods exceed by a quarter, however small
+  the raise.** A raise under 50m / 100Mi per pod was never suggested, so a
+  container using 1.9× a 64Mi request went unflagged: raising it was 76Mi.
+  Under memory pressure such a pod is the first one evicted, whatever the
+  size. A raise is now suggested when it reaches the floor or when the usage
+  is 25 % or more over the request; cuts keep the floor.
+
 - **Right-sizing no longer recommends values under what workloads use.** A plan
   reviewed against 30 days of usage held its measurements, but its rules cut
   too far: values under a pod's own P95 or peak, a memory request cut to 10Mi,

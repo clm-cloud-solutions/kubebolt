@@ -29,9 +29,12 @@
 //  1. NEAR-LIMIT  limit > 0 && usage ≥ 0.8 × limit              → critical
 //     The new limit is usage × 1.5.
 //  2. UNDER       request > 0 && usage > request, and the
-//     new request is above it by the floor                     → warning
+//     new request is above it by the floor, or the usage is
+//     25 % or more over the request                            → warning
 //     The workload uses more than it reserves: the scheduler packs its
-//     node on a number that is too small (P33).
+//     node on a number that is too small (P33). A raise is about the risk
+//     of eviction, which a share measures: a pod at 1.9× a 64Mi request is
+//     the first one evicted although raising it is 76Mi (P34).
 //  3. OVER        request > 0 && usage < 0.5 × request, and the
 //     new request is below it by the floor                     → warning
 //     A step lowers it by half at most (P32); the next plan continues
@@ -42,8 +45,9 @@
 // to 10m / 10Mi and never under 25m / 32Mi (P31). Rounding to the nearest
 // used to eat the headroom: 1.2 × a P95 of 21Mi came out as 20Mi.
 //
-// The floors (50m CPU, 100Mi memory) are per pod: a change smaller than that
-// is not worth a step.
+// The floors (50m CPU, 100Mi memory) are per pod: a cut smaller than that is
+// not worth a step, nor is a raise, unless the usage is UnderShare of the
+// request or more.
 package rightsizing
 
 import (
@@ -80,6 +84,9 @@ const (
 	// NearLimitShare and OverShare are the rules' thresholds.
 	NearLimitShare = 0.8
 	OverShare      = 0.5
+	// UnderShare raises a request the usage exceeds by this much, however
+	// small the raise (P34).
+	UnderShare = 1.25
 
 	// DefaultMinHistoryHours: below two days of history the P95 has not seen two
 	// daily peaks, so a quiet snapshot reads as the steady state. The platform
@@ -360,7 +367,7 @@ func evaluate(r rules, request, limit int64, u Usage, hasData bool) Finding {
 		f.SuggestLimit = roundUp(float64(used)*LimitHeadroom, r.unit)
 	}
 	switch {
-	case request > 0 && used > request && target-request > r.floor:
+	case request > 0 && used > request && (target-request > r.floor || float64(used) >= UnderShare*float64(request)):
 		f.State = Under
 		f.SuggestRequest = target
 	case request > 0 && float64(used) < OverShare*float64(request) && request-target > r.floor:

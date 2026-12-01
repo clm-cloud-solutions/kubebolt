@@ -429,7 +429,7 @@ func summarizeRightSizing(res rightsizing.Result, namespace, severity string, li
 			"cpu":    formatMilli(reclaimCPU),
 			"memory": formatBytes(reclaimMem),
 		},
-		"rules": "Each container is measured on the busiest pod of its workload over 7 days: the CPU P95 and the memory peak. near-limit: usage >= 80% of the limit (critical, raise the limit to usage x1.5); under: usage above the request (warning, raise the request); over-provisioned: usage under half the request (warning, lower the request, by half at most in one step); no-specs: usage with no request or limit (info). A new request is the CPU P95 x1.2 or the memory peak x1.15, never under 25m / 32Mi, and a change smaller than 50m / 100Mi per pod is not suggested.",
+		"rules": "Each container is measured on the busiest pod of its workload over 7 days: the CPU P95 and the memory peak. near-limit: usage >= 80% of the limit (critical, raise the limit to usage x1.5); under: usage above the request (warning, raise the request); over-provisioned: usage under half the request (warning, lower the request, by half at most in one step); no-specs: usage with no request or limit (info). A new request is the CPU P95 x1.2 or the memory peak x1.15, never under 25m / 32Mi, and a change smaller than 50m / 100Mi per pod is not suggested, except a raise when the usage is 25% or more over the request.",
 		// Every value is one container in one pod: Kobi divided a workload
 		// total by the pods itself and disagreed with the plan (finding #115).
 		"valuesNote": "every value is per pod and per container, as a manifest sets it: a workload's total is the value times pods. Never divide or multiply them yourself to give a per-pod figure.",
