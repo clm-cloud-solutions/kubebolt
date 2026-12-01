@@ -159,7 +159,7 @@ func TestReadUsage_EvaluatesAtTheLastFullHour(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the page that asked is gone: the read goes on
-	snap, err := readUsage(ctx, identityScope, time.Date(2026, 12, 1, 14, 37, 12, 0, time.UTC))
+	snap, err := readUsage(ctx, identityScope, time.Date(2026, 12, 1, 14, 37, 12, 0, time.UTC), 48)
 	if err != nil {
 		t.Fatal(err)
 	}
