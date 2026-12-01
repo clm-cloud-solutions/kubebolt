@@ -275,3 +275,50 @@ func TestNodePool(t *testing.T) {
 		t.Error("autoscaler")
 	}
 }
+
+// P35: a pool that, as it is, cannot lose its largest node says what it
+// lacks, per resource, whatever else keeps its nodes.
+func TestConsolidation_Shortfall(t *testing.T) {
+	// Three nodes at 3 cores and 12 GiB each, plus their DaemonSet pods: the
+	// other two (8 cores, 32 GiB) cannot take 9.3 cores and 36.75 GiB.
+	nodes := pool(3)
+	pods := withDaemons(nodes, []PodFacts{pod("node-1", "a", 3000, 12), pod("node-2", "b", 3000, 12), pod("node-3", "c", 3000, 12)})
+	v := SimulateConsolidation(nodes, pods, AutoscalerFacts{})[0]
+	want := Shortfall{CPUMilli: 1300, MemBytes: 4*gib + 3*gib/4, Others: 2}
+	if v.Kept != KeptMinNodes || v.Shortfall == nil || *v.Shortfall != want {
+		t.Fatalf("verdict = %+v, shortfall = %+v", v, v.Shortfall)
+	}
+
+	// Only memory is short: CPU says nothing.
+	pods = withDaemons(nodes, []PodFacts{pod("node-1", "a", 1000, 12), pod("node-2", "b", 1000, 12), pod("node-3", "c", 1000, 12)})
+	if sf := SimulateConsolidation(nodes, pods, AutoscalerFacts{})[0].Shortfall; sf == nil || sf.CPUMilli != 0 || sf.MemBytes != want.MemBytes {
+		t.Fatalf("memory only: %+v", sf)
+	}
+
+	// Room to lose one: no shortfall.
+	if sf := SimulateConsolidation(nodes, withDaemons(nodes, nil), AutoscalerFacts{})[0].Shortfall; sf != nil {
+		t.Fatalf("an idle pool lacks %+v", sf)
+	}
+
+	// One node has no other to lose it to: the minimum says that, not this.
+	one := pool(1)
+	if sf := SimulateConsolidation(one, withDaemons(one, []PodFacts{pod("node-1", "a", 3500, 14)}), AutoscalerFacts{})[0].Shortfall; sf != nil {
+		t.Fatalf("a one-node pool lacks %+v", sf)
+	}
+}
+
+func TestShortfallWords(t *testing.T) {
+	for _, c := range []struct {
+		cpu, mem int64
+		want     string
+	}{
+		{1300, 4*gib + 3*gib/4, "if its largest node went, its pods would need 1.3 cores of CPU and 4.75 Gi of memory more than the other 2 can allocate"},
+		{0, 300<<20 + 1, "if its largest node went, its pods would need 301 Mi of memory more than the other 2 can allocate"},
+		{999, 0, "if its largest node went, its pods would need 999m of CPU more than the other 2 can allocate"},
+		{1001, 2 * gib, "if its largest node went, its pods would need 1.01 cores of CPU and 2 Gi of memory more than the other 2 can allocate"},
+	} {
+		if got := ShortfallWords(c.cpu, c.mem, 2); got != c.want {
+			t.Errorf("ShortfallWords(%d, %d) = %q, want %q", c.cpu, c.mem, got, c.want)
+		}
+	}
+}

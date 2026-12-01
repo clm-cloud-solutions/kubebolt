@@ -218,6 +218,19 @@ type PoolVerdict struct {
 	// Why nothing can go, when nothing can: "min_nodes", "headroom",
 	// "blocked".
 	Kept string `json:"kept,omitempty"`
+	// Shortfall is set when the pool, as it is, cannot lose its largest node
+	// (P35): nil when the others would take its pods.
+	Shortfall *Shortfall `json:"shortfall,omitempty"`
+}
+
+// Shortfall is what a pool's pods need beyond what its other nodes can
+// allocate once its largest node is gone: the room the pool lacks to lose
+// one. A resource that fits reads zero.
+type Shortfall struct {
+	CPUMilli int64 `json:"cpuMilli,omitempty"`
+	MemBytes int64 `json:"memBytes,omitempty"`
+	// Others is how many nodes would be left.
+	Others int `json:"others"`
 }
 
 // Kept reasons.
@@ -288,6 +301,13 @@ func simulatePool(nodes []NodeFacts, podsOn map[string][]PodFacts, autoscaler Au
 	for _, n := range nodes {
 		before[n.Name] = sumLoad(fixed[n.Name], movable[n.Name])
 		at[n.Name] = podsOn[n.Name]
+	}
+	// The pool as it is, before any removal: a pool that cannot lose a node
+	// today says so with figures, whatever the plan does with it.
+	if len(nodes) >= 2 {
+		if cpu, mem := lossShortfall(nodes, before); cpu > 0 || mem > 0 {
+			v.Shortfall = &Shortfall{CPUMilli: cpu, MemBytes: mem, Others: len(nodes) - 1}
+		}
 	}
 	used := map[string]podLoad{}
 	for k, l := range before {
@@ -502,8 +522,17 @@ func survivesLosingOne(nodes []NodeFacts, removed map[string]bool, gone string, 
 	if len(stay) < 2 {
 		return false
 	}
+	cpu, mem := lossShortfall(stay, used)
+	return cpu == 0 && mem == 0
+}
+
+// lossShortfall: with the largest of these nodes gone, what their pods need
+// beyond the whole allocatable of the others, per resource; zero when they
+// fit. The largest node is counted per resource (the most CPU, the most
+// memory), and its own DaemonSet pods are counted as if they moved too.
+func lossShortfall(nodes []NodeFacts, used map[string]podLoad) (cpuMilli, memBytes int64) {
 	var cpu, mem, capCPU, capMem, bigCPU, bigMem int64
-	for _, n := range stay {
+	for _, n := range nodes {
 		cpu += used[n.Name].cpu
 		mem += used[n.Name].mem
 		capCPU += n.CPUMilli
@@ -515,7 +544,7 @@ func survivesLosingOne(nodes []NodeFacts, removed map[string]bool, gone string, 
 			bigMem = n.MemBytes
 		}
 	}
-	return cpu <= capCPU-bigCPU && mem <= capMem-bigMem
+	return max(cpu-(capCPU-bigCPU), 0), max(mem-(capMem-bigMem), 0)
 }
 
 func blockerOn(node string, podsOn map[string][]PodFacts) *NodeBlock {

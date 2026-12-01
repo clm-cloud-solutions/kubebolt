@@ -302,7 +302,8 @@ func TestSummarizePlan_Consolidation(t *testing.T) {
 			Params: params, Evidence: ev, Risk: kobiplan.RiskMedium, RiskReasons: []string{kobiplan.RiskReasonLessHeadroom, kobiplan.RiskReasonDependsOnPlan},
 			Status: kobiplan.StepPending, Impact: kobiplan.Impact{Estimated: kobiplan.Savings{CPUMilli: 4000, MemBytes: 16 << 30, Money: &kobiplan.Money{Monthly: 129.4, Currency: "eur"}}},
 		}},
-		Excluded: []kobiplan.Exclusion{{Target: kobiplan.Target{Type: kobiplan.NodePoolType, Name: "batch"}, Reason: kobiplan.ReasonPoolBlocked, Detail: "the PodDisruptionBudget etl/loader allows no disruption now"}},
+		Excluded:   []kobiplan.Exclusion{{Target: kobiplan.Target{Type: kobiplan.NodePoolType, Name: "batch"}, Reason: kobiplan.ReasonPoolBlocked, Detail: "the PodDisruptionBudget etl/loader allows no disruption now"}},
+		Shortfalls: []kobiplan.PoolShortfall{{Pool: "batch", Nodes: 3, CPUMilli: 1300, MemBytes: 4<<30 + 3<<28}},
 	}
 	m := summarizePlan(p)
 	b, _ := json.Marshal(m)
@@ -317,6 +318,8 @@ func TestSummarizePlan_Consolidation(t *testing.T) {
 		`"monthlyNote":"The list price of the nodes the plan suggests removing`,
 		`"batch: pool_blocked (the PodDisruptionBudget etl/loader allows no disruption now)"`,
 		`the PodDisruptionBudget etl/loader allows no disruption now, so etl/loader-0 keeps ip-4`,
+		`"cannotLoseANode":["batch (3 nodes): if its largest node went, its pods would need 1.3 cores of CPU and 4.75 Gi of memory more than the other 2 can allocate"]`,
+		`"cannotLoseANodeNote":"Pools that cannot lose a node today`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %s in %s", want, text)

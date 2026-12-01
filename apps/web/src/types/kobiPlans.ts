@@ -251,6 +251,18 @@ export interface KobiPlan {
   contentHash: string
   // The plans whose changes this one counts on (plans-16).
   dependsOn?: string[]
+  // Pools of a consolidation plan that cannot lose their largest node today
+  // (P35): a warning with figures, never a step.
+  shortfalls?: PlanPoolShortfall[]
+}
+
+// A pool that cannot lose its largest node: what its pods would need beyond
+// what the other nodes can allocate. A resource that fits is absent.
+export interface PlanPoolShortfall {
+  pool: string
+  nodes: number
+  cpuMilli?: number
+  memBytes?: number
 }
 
 // Another plan this one is tied to (plans-16).

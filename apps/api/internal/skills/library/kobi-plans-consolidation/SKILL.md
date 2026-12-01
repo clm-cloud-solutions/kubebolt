@@ -12,6 +12,8 @@ audience: kobi
 
 **When it depends on a right-sizing plan** (`dependsOn`): the node is left over only with the requests that plan leaves. Say it first: that plan's steps come first, and the pool step waits until they are applied; removing the node before would leave pods without room.
 
+**A pool that cannot lose a node** (`cannotLoseANode`): today, if its largest node failed, its pods would not fit on the others, and each entry says by how much. Say it before the steps, with its figures, as a risk the plan found: it is not a step and the plan changes nothing for it. What would give the pool that room is the person's call: another node, a larger type, or lower requests where the pods use less (a right-sizing plan). Name them; never size them.
+
 **Who changes the pool.** KubeBolt never changes a pool: the step is exported. The export empties each node (cordon, then drain, which respects PodDisruptionBudgets) and removes that very instance with the provider's command, one node at a time. Whatever declares the pool's size (Terraform, eksctl, a pipeline) must say the new size too, or its next run brings the node back: say so, and ask the person where their pool's size is set; never guess. Say what the step's `autoscaler` does on its own.
 
 **Risk reasons in words:** `less_headroom` — one node less is less room for a failure or a spike; `short_history` — under a week of usage, so a weekly or monthly peak may be missing; `depends_on_plan` — see above.
@@ -21,9 +23,10 @@ audience: kobi
 **Nothing to remove** (`nothing_to_plan`): say why from each pool's exclusion, in words, and stop there. Add no figures of your own from the node list, and never suggest removing a node the plan keeps: that would be the verdict it refused, with less care.
 
 **Present it in this order, short:**
-1. What the bill would fall by at list prices, and on what condition.
-2. Per pool: from how many nodes to how many, which node, and why.
-3. The pools kept, and why.
-4. The next step: Export, one node at a time, watching each for a week.
+1. Any pool that cannot lose a node, with its figures.
+2. What the bill would fall by at list prices, and on what condition.
+3. Per pool: from how many nodes to how many, which node, and why.
+4. The pools kept, and why.
+5. The next step: Export, one node at a time, watching each for a week.
 
 **After a node goes,** the plan watches the pool for 7 days: it stays at its new size, no pod is left waiting for a node it can run on, the kubelet evicts nothing for pressure and nothing is OOMKilled. It compares the cluster's bill before and after: only the bill shows what was saved.
