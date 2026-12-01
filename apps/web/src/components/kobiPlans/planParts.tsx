@@ -106,16 +106,27 @@ export function CreatedBy({ plan }: { plan: KobiPlanView }) {
 // ObservedImpact: the plan's observed-impact card, the memory it freed set
 // apart in its sentence.
 export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
-  const { highlight, description, compare, bills, progress, ...card } = observedImpact(plan)
+  const { highlight, description, compare, bars, bills, progress, ...card } = observedImpact(plan)
   let viz: React.ReactNode
-  if (compare) {
+  if (bars) {
+    viz = (
+      <BarList
+        max={100}
+        rows={bars.map((b) => ({
+          label: <Label wide>{b.label}</Label>,
+          value: b.share,
+          display: b.display,
+          color: b.tone === 'added' ? KPI_COLOR.info : KPI_COLOR.ok,
+        }))}
+      />
+    )
+  } else if (compare) {
     const fmt = compare.dim === 'cpu' ? formatCpuMilli : formatMemBytes
     viz = (
       <BarList
-        color={compare.tone === 'added' ? KPI_COLOR.info : compare.tone === 'both' ? KPI_COLOR.muted : undefined}
         rows={[
-          { label: <Label>estimated</Label>, value: compare.estimated, display: compare.estimatedText ?? fmt(compare.estimated) },
-          { label: <Label>measured</Label>, value: compare.measured, display: compare.measuredText ?? fmt(compare.measured) },
+          { label: <Label>estimated</Label>, value: compare.estimated, display: fmt(compare.estimated) },
+          { label: <Label>measured</Label>, value: compare.measured, display: fmt(compare.measured) },
         ]}
       />
     )
@@ -145,10 +156,10 @@ export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
 }
 
 // Label: one width for a comparison's labels, so its bars start together.
-function Label({ children }: { children: React.ReactNode }) {
+function Label({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
   // In characters: a fixed pixel width cut «estimated» once the text floor
-  // or the density setting grew the type.
-  return <span className="inline-block w-[9.5ch]">{children}</span>
+  // or the density setting grew the type. Wide: «memory added».
+  return <span className={`inline-block ${wide ? 'w-[12.5ch]' : 'w-[9.5ch]'}`}>{children}</span>
 }
 
 // FreesSplit: the «capacity it frees» chart. What the plan's workloads

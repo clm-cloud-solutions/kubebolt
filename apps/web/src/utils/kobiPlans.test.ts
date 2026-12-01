@@ -248,8 +248,12 @@ describe('observedImpact of a plan that raises requests', () => {
       },
     } as never)
     expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
-    expect(card.description).toBe('measured: 150m CPU freed, 680m CPU · 1.89 Gi memory added')
-    expect(card.compare?.measuredText).toBe('\u2212\u2060150m · +\u2060680m')
+    expect(card.description).toBe('measured: +\u2060680m CPU · +\u20601.89 Gi memory added, \u2212\u2060150m CPU freed')
+    expect(card.bars?.map((b) => [b.label, b.share, b.display, b.tone])).toEqual([
+      ['CPU added', 100, '+\u2060680m', 'added'],
+      ['memory added', 100, '+\u20601.89 Gi', 'added'],
+      ['CPU freed', 100, '\u2212\u2060150m', 'freed'],
+    ])
     expect(card.caption).toMatch(/^7 days measured · allocated .*10\.00 → .*14\.50\/month at list prices$/)
   })
   it('does not call a bill that did not fall a saving that has not come yet', () => {
@@ -270,13 +274,13 @@ describe('observedImpact of a plan that raises requests', () => {
 describe('observedImpact before the plan is done', () => {
   const mi = 1024 * 1024
   const eur = (monthly: number) => ({ monthly, currency: 'eur', source: 'opencost' })
-  const step = (status: string, observed: unknown, adds?: unknown) =>
-    ({ status, appliedAt: '2026-12-01T16:30:00Z', impact: { estimated: { cpuMilli: 0, memBytes: 0, money: eur(0) }, adds, observed } }) as never
+  const step = (status: string, observed: unknown, adds?: unknown, pods = 1) =>
+    ({ status, appliedAt: '2026-12-01T16:30:00Z', evidence: { pods }, impact: { estimated: { cpuMilli: 0, memBytes: 0, money: eur(0) }, adds, observed } }) as never
   it('adds up the steps measured so far against what they estimated', () => {
     const card = observedImpact({
       impact: { estimated: { cpuMilli: 150, memBytes: 0, money: eur(3.12) }, adds: { cpuMilli: 680, memBytes: 1935 * mi, money: eur(19.45) }, observed: null },
       steps: [
-        step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560, memBytesAdded: 1488 * mi, allocatedCost: { before: 4, after: 9.5, currency: 'eur' } }, { cpuMilli: 560, memBytes: 1488 * mi, money: eur(15.73) }),
+        step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 0, memBytesFreed: 0, cpuMilliAdded: 560, memBytesAdded: 1488 * mi, allocatedCost: { before: 4, after: 9.5, currency: 'eur' } }, { cpuMilli: 560, memBytes: 1488 * mi, money: eur(15.73) }, 8),
         step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 0, memBytesFreed: 0, memBytesAdded: 140 * mi, allocatedCost: { before: 1, after: 1.5, currency: 'eur' } }, { cpuMilli: 0, memBytes: 140 * mi, money: eur(0.38) }),
         step('pending', null),
         step('pending', null),
@@ -285,8 +289,26 @@ describe('observedImpact before the plan is done', () => {
       baseline: null,
       exportedAt: '2026-12-01T16:20:00Z',
     } as never)
-    expect([card.value, card.unit]).toEqual(['100%', 'of the estimate'])
-    expect(card.description).toBe('measured so far: 560m CPU · 1.59 Gi memory added')
-    expect(card.caption).toMatch(/^2 of 4 steps measured · allocated .*5\.00 → .*11\.00\/month at list prices$/)
+    // Against the whole plan's estimate, marked as so far: 560 of 680m CPU
+    // added, 1628 of 1935 Mi memory added, none of the 150m CPU to free yet.
+    expect([card.value, card.unit]).toEqual(['55%', 'of the estimate, so far'])
+    expect(card.description).toBe('measured so far: +\u2060560m CPU · +\u20601.59 Gi memory added, over 9 pods')
+    expect(card.bars?.map((b) => [b.label, Math.round(b.share), b.display])).toEqual([
+      ['CPU added', 82, '+\u2060560m of 680m'],
+      ['memory added', 84, '+\u20601.59 Gi of 1.89 Gi'],
+      ['CPU freed', 0, '0m of 150m'],
+    ])
+    expect(card.caption).toMatch(/^allocated .*5\.00 → .*11\.00\/month at list prices$/)
+  })
+
+  it('marks a plan that only lowers requests as partial too', () => {
+    const card = observedImpact({
+      impact: { estimated: { cpuMilli: 400, memBytes: 0, money: eur(8) }, observed: null },
+      steps: [step('verified', { measuredAt: '', windowDays: 0, cpuMilliFreed: 100, memBytesFreed: 0 }), step('pending', null)],
+      baseline: null,
+      exportedAt: '2026-12-01T16:20:00Z',
+    } as never)
+    expect([card.value, card.unit, card.caption]).toEqual(['25%', 'of the estimate, so far', 'no OpenCost prices'])
+    expect(card.description).toBe('measured so far: 100m CPU freed')
   })
 })
