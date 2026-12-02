@@ -8,6 +8,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The Nodes page names each node's pool.** A cluster with two EKS node
+  groups showed its nodes with no way to tell them apart. Each node now
+  carries its pool (EKS node group, AKS or GKE node pool, Karpenter
+  NodePool), read from its labels by the same rule the plans use: on the
+  cards, in a Pool column of the table, in the node's detail and in Kobi's
+  node listing. With two or more pools, a filter narrows the list to one,
+  kept in the address so a filtered view can be shared.
+
 - **A pod that has just started no longer inflates right-sizing.** The
   busiest pod's CPU P95 over a few samples is its start-up burst: a pod an
   hour old read 98m where it uses 8m, and set its workload's request to

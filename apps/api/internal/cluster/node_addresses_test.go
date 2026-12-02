@@ -38,3 +38,20 @@ func TestNodeToMap_NoAddressIsEmptyNotMissing(t *testing.T) {
 		}
 	}
 }
+
+// The Nodes page shows each node's pool, named by the rule the plans use; a
+// node no label places in one (kind) carries none.
+func TestNodeToMap_CarriesThePool(t *testing.T) {
+	eks := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "ip-10-0-1-17", Labels: map[string]string{"eks.amazonaws.com/nodegroup": "ng-a"}}}
+	if m := nodeToMap(eks); m["pool"] != "ng-a" || m["poolSource"] != "eks" {
+		t.Errorf("pool = %v (%v), want ng-a (eks)", m["pool"], m["poolSource"])
+	}
+	kind := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "kind-worker"}}
+	m := nodeToMap(kind)
+	if _, ok := m["pool"]; ok {
+		t.Errorf("a node in no pool carries pool = %v", m["pool"])
+	}
+	if _, ok := m["poolSource"]; ok {
+		t.Errorf("a node in no pool carries poolSource = %v", m["poolSource"])
+	}
+}
