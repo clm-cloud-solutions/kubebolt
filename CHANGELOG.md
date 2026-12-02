@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The cluster menu no longer names its cluster over Overview.** The name sat
+  right above Overview, looked like a link and was not one, so a click meant
+  to go back to the dashboard could land on it. The menu now opens with
+  «Home», a divider and Overview; the topbar selector and the page header
+  name the cluster.
+
 ## [2.8.1] — 2026-12-02
 
 Right-sizing recommends values that keep what workloads use, and a plan

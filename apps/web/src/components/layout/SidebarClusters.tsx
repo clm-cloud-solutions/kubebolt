@@ -3,15 +3,17 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { ArrowRight, House } from 'lucide-react'
 import { api } from '@/services/api'
 import { useSwitchCluster } from '@/hooks/useSwitchCluster'
-import { HEALTH_RAIL_CLASS, clusterVerdict, type InsightCounts } from '@/utils/clusterHealth'
-import { rankClusters, sidebarName } from './sidebarClusterRows'
+import { HEALTH_RAIL_CLASS } from '@/utils/clusterHealth'
+import { rankClusters } from './sidebarClusterRows'
 
 // The sidebar is the door between the two altitudes (2.8.1). Inside a cluster
 // the only way back was the small «Fleet» crumb, and it led to Fleet, not
 // Home; from global nothing said how to enter a cluster. These are the two
 // halves of that door:
-//   - ClusterExit, on top of the cluster menu: «Home», then the cluster's name
-//     over its menu, so the menu says whose it is;
+//   - ClusterExit, on top of the cluster menu: «Home» and a divider. It does
+//     not name the cluster: a name right over Overview read as a link to the
+//     dashboard and was not one (after 2.8.1). The topbar selector and the page
+//     header name it;
 //   - GlobalClusterList, in the global menu: the clusters, worst first, each
 //     one click from its Overview.
 // Both links cross altitude on purpose and say so in their words, which is
@@ -30,11 +32,6 @@ function useInsightsSummary() {
 }
 
 export function ClusterExit({ collapsed }: { collapsed: boolean }) {
-  const { data: clusters } = useQuery({ queryKey: ['clusters'], queryFn: api.listClusters })
-  const { data: summary } = useInsightsSummary()
-  const active = clusters?.find((c) => c.active)
-  const counts: InsightCounts | undefined = active?.clusterId ? summary?.bySeverityCluster?.[active.clusterId] : undefined
-  const verdict = active ? clusterVerdict(active, counts) : 'unknown'
   return (
     <div>
       <NavLink
@@ -49,15 +46,6 @@ export function ClusterExit({ collapsed }: { collapsed: boolean }) {
         {!collapsed && <span className="text-[10px] font-mono text-kb-text-tertiary">all clusters</span>}
       </NavLink>
       <div className="h-px bg-kb-border mx-1 mt-3" />
-      {!collapsed && active && (
-        <div className="px-2 mt-3">
-          <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.1em] text-kb-text-secondary">Cluster</div>
-          <div className="flex items-center gap-2 mt-1 min-w-0" title={active.context}>
-            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${HEALTH_RAIL_CLASS[verdict]}`} />
-            <span className="text-xs font-mono text-kb-text-primary truncate">{sidebarName(active)}</span>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
