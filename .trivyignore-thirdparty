@@ -83,3 +83,24 @@
 # Trivy reports 0 CRITICAL/HIGH on both. The Trivy DB of 2026-11-24 no longer
 # flags CVE-2026-97054 on v1.156.0 either, so the evidence is the Go version.
 # The CVE-2026-97054 waiver is removed.
+
+# 2026-12-02: the Trivy DB of 2026-12-02 flags azure-mcp 4.0.0-beta.6 (Alpine
+# 3.24.3) for three HIGH OS-package CVEs, which failed the v2.8.1 preflight:
+# CVE-2026-140044 (busybox and ssl_client 1.37.0-r31, fixed in r32: information
+# disclosure through busybox's HTTP daemon with no document root set) and
+# CVE-2026-107494 / CVE-2026-124709 (libssl3 and libcrypto3 3.5.9-r0, fixed in
+# 3.5.10-r0 and 3.5.9-r2: denial of service through OpenSSL's QUIC stack). This
+# is Microsoft's published image. The pin moves to 4.0.0-beta.9 (Alpine 3.24.4,
+# the newest release at least two weeks old), reviewed against beta.6 (same
+# tools and same answers for every allowlisted command), but beta.9 carries the
+# same busybox and openssl. beta.12 (2026-12-01, under two weeks old) already
+# ships openssl 3.5.10-r0 but still busybox 1.37.0-r31.
+# Neither path is reachable in the sidecar's use: the image runs
+# ./server-binary, never busybox's httpd, on a read-only root filesystem; it
+# speaks plain HTTP on the pod's loopback and HTTPS over TCP to Azure, and it
+# ships no msquic, so .NET has no QUIC at all. The sidecar is off by default.
+# Move the pin to the first reviewed image built on busybox 1.37.0-r32 and
+# openssl 3.5.10-r0 and delete these three entries.
+CVE-2026-140044  # 2026-12-02 lmaina — azure-mcp 4.0.0-beta.9 Alpine busybox (httpd, never run); see note above. Remove-by 2026-12-16
+CVE-2026-107494  # 2026-12-02 lmaina — azure-mcp 4.0.0-beta.9 Alpine openssl QUIC (no QUIC in the sidecar); see note above. Remove-by 2026-12-16
+CVE-2026-124709  # 2026-12-02 lmaina — azure-mcp 4.0.0-beta.9 Alpine openssl QUIC (no QUIC in the sidecar); see note above. Remove-by 2026-12-16

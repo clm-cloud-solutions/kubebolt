@@ -484,8 +484,8 @@ mcpConnectors:
         # The release Kobi's Azure allowlist was reviewed against. Bump it
         # only with the API: the betas rename commands, and a test fails when
         # this tag differs from the version the API expects.
-        tag: 4.0.0-beta.6
-        digest: sha256:3167085535a9c5054d22dd6af3560f20ef553f11850d934fc0d68e733873f90b
+        tag: 4.0.0-beta.9
+        digest: sha256:5c75ab37d1c8844320e407f10959a8de8460e8749f373e62b864fe9d04b43bb1
         pullPolicy: IfNotPresent
       resources:
         requests:
