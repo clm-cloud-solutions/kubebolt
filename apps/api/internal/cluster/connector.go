@@ -54,6 +54,7 @@ import (
 
 	"github.com/kubebolt/kubebolt/apps/api/internal/fieldmanager"
 	"github.com/kubebolt/kubebolt/apps/api/internal/models"
+	"github.com/kubebolt/kubebolt/apps/api/internal/nodepool"
 	"github.com/kubebolt/kubebolt/apps/api/internal/websocket"
 	sigsyaml "sigs.k8s.io/yaml"
 )
@@ -3455,7 +3456,7 @@ func nodeToMap(node *corev1.Node) map[string]interface{} {
 			break
 		}
 	}
-	return map[string]interface{}{
+	m := map[string]interface{}{
 		"name":              node.Name,
 		"namespace":         "",
 		"status":            status,
@@ -3485,6 +3486,13 @@ func nodeToMap(node *corev1.Node) map[string]interface{} {
 		"externalIP": nodeAddress(node, corev1.NodeExternalIP),
 		"podCIDR":    node.Spec.PodCIDR,
 	}
+	// The node's pool (an EKS node group, an AKS node pool, a GKE node pool,
+	// a Karpenter NodePool) and who made it, by the rule the plans use; left
+	// out on a node no label places in one (kind, self-managed).
+	if pool, source := nodepool.Of(node.Labels); pool != "" {
+		m["pool"], m["poolSource"] = pool, source
+	}
+	return m
 }
 
 func statefulSetToMap(ss *appsv1.StatefulSet) map[string]interface{} {

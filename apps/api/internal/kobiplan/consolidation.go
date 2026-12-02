@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
+
+	"github.com/kubebolt/kubebolt/apps/api/internal/nodepool"
 )
 
 // The consolidation engine (plans-16): which nodes of a pool are left over
@@ -25,36 +27,21 @@ const (
 	MinPoolNodes         = 3
 )
 
-// Pool label sources: who created the pool, read from the node's labels.
+// Pool label sources: who created the pool, read from the node's labels
+// (package nodepool, the rule the Nodes page shares).
 const (
-	PoolEKS       = "eks"
-	PoolAKS       = "aks"
-	PoolGKE       = "gke"
-	PoolKarpenter = "karpenter"
+	PoolEKS       = nodepool.EKS
+	PoolAKS       = nodepool.AKS
+	PoolGKE       = nodepool.GKE
+	PoolKarpenter = nodepool.Karpenter
 	// PoolNone: the nodes carry no pool label (kind, a self-managed cluster):
 	// they are taken as one group, changed wherever they are created.
-	PoolNone = "none"
+	PoolNone = nodepool.None
 )
-
-// poolLabels in the order they are tried: a Karpenter node on EKS also
-// carries no nodegroup label, an AKS node carries the agentpool one twice.
-var poolLabels = []struct{ key, source string }{
-	{"karpenter.sh/nodepool", PoolKarpenter},
-	{"karpenter.sh/provisioner-name", PoolKarpenter},
-	{"eks.amazonaws.com/nodegroup", PoolEKS},
-	{"kubernetes.azure.com/agentpool", PoolAKS},
-	{"agentpool", PoolAKS},
-	{"cloud.google.com/gke-nodepool", PoolGKE},
-}
 
 // NodePool is the pool a node belongs to and who made it, from its labels.
 func NodePool(labels map[string]string) (name, source string) {
-	for _, l := range poolLabels {
-		if v := labels[l.key]; v != "" {
-			return v, l.source
-		}
-	}
-	return "", PoolNone
+	return nodepool.Of(labels)
 }
 
 // IsControlPlane: a control-plane node is never consolidated.
