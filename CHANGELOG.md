@@ -11,7 +11,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Right-sizing recommends values that keep what workloads use, and a plan
 raises what is too low as well as lowering what is too high. The menu says
 how to move between Home and a cluster, and the Nodes page names each node's
-pool. The web moves to React Router 7, past CVE-2026-139998.
+pool. The web moves to React Router 7, past CVE-2026-139998, and the Azure MCP
+Server sidecar to 4.0.0-beta.9.
 
 This is a drop-in upgrade over 2.8.0. There is no migration and the chart has
 no new values. The agent stays at 1.4.11.
@@ -130,6 +131,18 @@ no new values. The agent stays at 1.4.11.
   drops `@remix-run/router`; none of them runs an install script. Routes and
   imports do not change: the app uses only `BrowserRouter`, `Routes`, `Route`,
   the links and the hooks, all still imported from `react-router-dom`.
+- **The Azure MCP Server sidecar moves to 4.0.0-beta.9, with three waivers.**
+  The Trivy DB of 2026-12-02 flags the beta.6 image with three HIGH Alpine
+  CVEs: busybox CVE-2026-140044 and openssl CVE-2026-107494 /
+  CVE-2026-124709. beta.9, the newest release at least two weeks old, carries
+  the same packages, so the three are waived in `.trivyignore-thirdparty`
+  until 2026-12-16. Neither path is reachable in the sidecar: it never runs
+  busybox's HTTP daemon, and it has no QUIC. Run side by side, beta.6 and
+  beta.9 list the same tools and answer every command Kobi's allowlist lets
+  through the same way; beta.9 only adds two trace-analysis commands to
+  `monitor`, outside the allowlist. The chart, the compose file, the setup
+  guide's `npx` command and the API's reviewed version move together. The
+  sidecar is off by default.
 
 ## [2.8.0] — 2026-11-30
 
