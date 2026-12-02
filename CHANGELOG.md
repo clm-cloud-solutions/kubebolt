@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.1] — 2026-12-02
+
+Right-sizing recommends values that keep what workloads use, and a plan
+raises what is too low as well as lowering what is too high. The menu says
+how to move between Home and a cluster, and the Nodes page names each node's
+pool. The web moves to React Router 7, past CVE-2026-139998.
+
+This is a drop-in upgrade over 2.8.0. There is no migration and the chart has
+no new values. The agent stays at 1.4.11.
+
 ### Fixed
 
 - **The menu says how to move between Home and a cluster.** Inside a cluster
