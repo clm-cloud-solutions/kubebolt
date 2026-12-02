@@ -111,6 +111,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   install runs in, or a kubeconfig context, showed by its UID. It now shows
   the name it was given, else its context's name.
 
+### Security
+
+- **The web moves to React Router 7.** `react-router-dom` 6.30.6 carried
+  CVE-2026-139998 (HIGH, a ReDoS in `matchPath` / `matchRoutes`), fixed only
+  from 7.18.3: the 6.x line has no fix. It goes to 7.18.5 (published
+  2026-10-27), which brings `cookie` 1.1.1 and `set-cookie-parser` 2.7.3 and
+  drops `@remix-run/router`; none of them runs an install script. Routes and
+  imports do not change: the app uses only `BrowserRouter`, `Routes`, `Route`,
+  the links and the hooks, all still imported from `react-router-dom`.
+
 ## [2.8.0] — 2026-11-30
 
 Kobi Plans reaches its first release as a Preview, with right-sizing plans
