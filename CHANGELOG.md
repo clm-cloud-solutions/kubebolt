@@ -8,6 +8,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The menu says how to move between Home and a cluster.** Inside a cluster
+  the only way back was a small «Fleet» crumb in the topbar, and it led to
+  Fleet, not Home; from Home, nothing in the menu said how to enter a cluster.
+  The cluster menu now opens with «Home» and names its cluster over the menu,
+  and the crumb reads «Home». The global menu lists the clusters, worst first
+  with their warnings and the last one opened marked, each one click from its
+  Overview, and «All clusters» opens Fleet. From Home the cluster selector
+  reads «Clusters», is wider, and marks the last one opened, and Your fleet's
+  rows say «Open» under the pointer.
+
 - **The Nodes page names each node's pool.** A cluster with two EKS node
   groups showed its nodes with no way to tell them apart. Each node now
   carries its pool (EKS node group, AKS or GKE node pool, Karpenter
