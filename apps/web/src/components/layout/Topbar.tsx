@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { isDashboardPath } from '@/utils/routes'
 import { useScope } from '@/utils/scope'
-import { Search, Server, ChevronDown, Check, Sun, Moon, Cable, ExternalLink, X, LogOut, Settings, UserCog, Plus, PanelLeftClose, PanelLeftOpen, Building2, Users, LayoutDashboard, Network, Boxes, Shield } from 'lucide-react'
+import { Search, Server, ChevronDown, Check, Sun, Moon, Cable, ExternalLink, X, LogOut, Settings, UserCog, Plus, PanelLeftClose, PanelLeftOpen, Building2, Users, LayoutDashboard, Network, Boxes, Shield, House } from 'lucide-react'
 import { SearchModal } from '@/components/shared/SearchModal'
 import { NewResourceModal } from '@/components/resources/NewResourceModal'
 import { UpdateAvailableChip } from '@/components/layout/UpdateAvailableChip'
@@ -234,15 +234,18 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
             la ruta y el cluster es estado del cliente, así que volver a entrar
             te devuelve donde estabas — que es justo lo que permite que la
             salida sea barata. */}
+        {/* 2.8.1: the crumb leads to Home, «what needs me anywhere», which
+            is what a person leaving a cluster looks for; Fleet is one click
+            away in the global menu. */}
         {inCluster && (
           <>
             <NavLink
-              to="/fleet"
-              title="Back to fleet"
-              className="flex items-center gap-1.5 text-xs font-mono text-kb-text-tertiary hover:text-kb-text-primary transition-colors shrink-0"
+              to="/home"
+              title="Back to Home: what needs you in every cluster"
+              className="flex items-center gap-1.5 text-xs font-mono text-kb-text-secondary hover:text-kb-text-primary transition-colors shrink-0"
             >
-              <Boxes className="w-3.5 h-3.5" />
-              <span className="hidden group-data-[roomy=true]/tb:inline">Fleet</span>
+              <House className="w-3.5 h-3.5" />
+              <span className="hidden group-data-[roomy=true]/tb:inline">Home</span>
             </NavLink>
             <span className="text-kb-text-tertiary text-xs shrink-0" aria-hidden>/</span>
           </>
@@ -252,17 +255,25 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => dropdownInteractive && setOpen(!open)}
-            title={
-              inCluster
-                ? (activeCluster?.context || clusterName)
-                : `Enter ${clusterName}${activeCluster?.context ? ` — ${activeCluster.context}` : ''}`
-            }
+            title={inCluster ? (activeCluster?.context || clusterName) : 'Open a cluster'}
             className={`flex items-center gap-2 px-2.5 py-1 rounded-md bg-kb-card border border-kb-border transition-colors ${
               dropdownInteractive ? 'cursor-pointer hover:border-kb-border-active' : 'cursor-default'
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${dotColor} ${noClusters ? '' : 'animate-pulse-live'}`} />
-            <span className="text-xs font-mono text-kb-text-primary truncate max-w-[110px] group-data-[wide=true]/tb:max-w-[200px]">{clusterName}</span>
+            {/* 2.8.1: in global the selector lists the clusters to enter. It no
+                longer shows the active one as if you were inside it. */}
+            {inCluster || noClusters ? (
+              <>
+                <span className={`w-2 h-2 rounded-full ${dotColor} ${noClusters ? '' : 'animate-pulse-live'}`} />
+                <span className="text-xs font-mono text-kb-text-primary truncate max-w-[110px] group-data-[wide=true]/tb:max-w-[200px]">{clusterName}</span>
+              </>
+            ) : (
+              <>
+                <Boxes className="w-3.5 h-3.5 text-kb-text-tertiary" />
+                <span className="text-xs font-mono text-kb-text-primary">Clusters</span>
+                <span className="text-xs font-mono text-kb-text-tertiary">· {clusters?.length ?? 0}</span>
+              </>
+            )}
             {dropdownInteractive && (
               <ChevronDown className={`w-3 h-3 text-kb-text-tertiary transition-transform ${open ? 'rotate-180' : ''}`} />
             )}
@@ -273,11 +284,11 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
               `&& clusters` guard treated null/[] as "don't render" and
               left the chevron flipping with no popup behind it. */}
           {open && (
-            <div className="absolute top-full left-0 mt-1 w-72 bg-kb-card border border-kb-border rounded-lg shadow-xl z-50 py-1 overflow-hidden">
+            <div className="absolute top-full left-0 mt-1 w-96 max-w-[calc(100vw-2rem)] bg-kb-card border border-kb-border rounded-lg shadow-xl z-50 py-1 overflow-hidden">
               {clusters && clusters.length > 0 ? (
                 <>
                   <div className="px-3 py-1.5 text-[9px] font-mono uppercase tracking-[0.1em] text-kb-text-tertiary">
-                    Clusters ({clusters.length})
+                    {inCluster ? `Clusters (${clusters.length})` : 'Open a cluster'}
                   </div>
                   {clusters.map((cl) => (
                     <button
@@ -317,6 +328,14 @@ export function Topbar({ overview, connection = 'live', sidebarCollapsed, onTogg
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="text-xs text-kb-text-primary truncate">{parseClusterDisplayName(cl)}</span>
+                          {/* From global, the cluster you were in reads as the
+                              last one you opened: the selection survives a trip
+                              out, so its row goes straight back in. */}
+                          {cl.active && !inCluster && (
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-full border border-kb-border text-[8px] font-mono uppercase tracking-wider text-kb-text-tertiary">
+                              last opened
+                            </span>
+                          )}
                           {cl.mode === 'metrics-only' && (
                             <span className="shrink-0 px-1.5 py-0.5 rounded-full text-[8px] font-mono uppercase tracking-wider bg-status-info-dim text-status-info">
                               Monitored-only

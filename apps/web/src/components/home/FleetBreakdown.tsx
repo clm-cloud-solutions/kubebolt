@@ -363,7 +363,10 @@ function Row({ row, disabled, onOpen }: { row: FleetRow; disabled: boolean; onOp
         </span>
       </span>
 
-      <ChevronRight className="w-3 h-3 shrink-0 mt-[5px] text-kb-text-tertiary" />
+      {/* 2.8.1: the row says what a click does while the pointer or the
+          keyboard is on it: it enters the cluster, at its Overview. */}
+      <span className="shrink-0 mt-[3px] text-[10px] font-mono text-kb-accent hidden group-hover:inline group-focus-visible:inline">Open →</span>
+      <ChevronRight className="w-3 h-3 shrink-0 mt-[5px] text-kb-text-tertiary group-hover:hidden group-focus-visible:hidden" />
     </button>
   )
 }

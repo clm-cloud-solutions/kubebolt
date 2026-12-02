@@ -8,6 +8,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The menu says how to move between Home and a cluster.** Inside a cluster
+  the only way back was a small «Fleet» crumb in the topbar, and it led to
+  Fleet, not Home; from Home, nothing in the menu said how to enter a cluster.
+  The cluster menu now opens with «Home» and names its cluster over the menu,
+  and the crumb reads «Home». The global menu lists the clusters, worst first
+  with their warnings and the last one opened marked, each one click from its
+  Overview, and «All clusters» opens Fleet. From Home the cluster selector
+  reads «Clusters», is wider, and marks the last one opened, and Your fleet's
+  rows say «Open» under the pointer.
+
 - **The Nodes page names each node's pool.** A cluster with two EKS node
   groups showed its nodes with no way to tell them apart. Each node now
   carries its pool (EKS node group, AKS or GKE node pool, Karpenter
@@ -100,6 +110,16 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cluster's name was read only under its agent context, so the cluster a Helm
   install runs in, or a kubeconfig context, showed by its UID. It now shows
   the name it was given, else its context's name.
+
+### Security
+
+- **The web moves to React Router 7.** `react-router-dom` 6.30.6 carried
+  CVE-2026-139998 (HIGH, a ReDoS in `matchPath` / `matchRoutes`), fixed only
+  from 7.18.3: the 6.x line has no fix. It goes to 7.18.5 (published
+  2026-10-27), which brings `cookie` 1.1.1 and `set-cookie-parser` 2.7.3 and
+  drops `@remix-run/router`; none of them runs an install script. Routes and
+  imports do not change: the app uses only `BrowserRouter`, `Routes`, `Route`,
+  the links and the hooks, all still imported from `react-router-dom`.
 
 ## [2.8.0] — 2026-11-30
 
