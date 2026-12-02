@@ -1,6 +1,7 @@
 package kobiplan
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +210,50 @@ func TestVerify_ObservedImpact(t *testing.T) {
 	}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The bill's run-rate before and after, with the nodes on each side, rides
+// with the measured impact as context (P37): a cluster that went from 5 to 8
+// nodes says so, never the plan.
+func TestVerify_ClusterRateWithItsNodes(t *testing.T) {
+	p := appliedExample(t)
+	p.Baseline.ClusterRate = &Money{Monthly: 500, Currency: "usd"}
+	p.Baseline.ClusterNodes = 5
+	p.Verify(factsFor(StepFacts{Found: true, SpecHash: "sha256:new", Live: liveValues(liveAsStep), Pods: 3, Checked: true, RolloutComplete: true}), usdRates, t0.Add(VerifyAfter))
+	f := PlanFacts{
+		Steps:             map[string]StepFacts{"s1": {Found: true, SpecHash: "sha256:new", Live: liveValues(liveAsStep), Pods: 3, Measured: true, WindowDays: 7}},
+		ClusterCostAfter:  &Money{Monthly: 96, Currency: "usd"},
+		ClusterRateAfter:  &Money{Monthly: 800, Currency: "usd"},
+		ClusterNodesAfter: 8,
+	}
+	p.Verify(f, usdRates, t0.Add(ImpactAfter))
+	r := p.Impact.Observed.ClusterRate
+	if r == nil || r.Before != 500 || r.After != 800 || r.NodesBefore != 5 || r.NodesAfter != 8 {
+		t.Fatalf("cluster rate = %+v", r)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A right-sizing step goes both ways (finding #115): what it lowered is
+// measured as freed and what it raised as added, apart, never netted.
+func TestObservedStep_MeasuresARaiseApart(t *testing.T) {
+	s := Step{
+		Params: json.RawMessage(`{"containers":[{"container":"agent","requests":{"cpu":"50m","memory":"250Mi"}}]}`),
+		Before: json.RawMessage(`{"containers":[{"container":"agent","requests":{"cpu":"100m","memory":"64Mi"}}]}`),
+	}
+	live := liveValues(`{"containers":[{"container":"agent","requests":{"cpu":"50m","memory":"250Mi"}}]}`)
+	o := observedStep(s, StepFacts{Live: live, Pods: 8, WindowDays: 7}, t0)
+	if o.CPUMilliFreed != 400 || o.CPUMilliAdded != 0 || o.MemBytesFreed != 0 || o.MemBytesAdded != 8*186<<20 {
+		t.Fatalf("observed = %+v", o)
+	}
+
+	p := Plan{Steps: []Step{{Status: StepVerified, Impact: Impact{Observed: o}}, {Status: StepVerified, Impact: Impact{Observed: &Observed{CPUMilliAdded: 120}}}}}
+	po := p.observedPlan(PlanFacts{}, t0)
+	if po == nil || po.CPUMilliFreed != 400 || po.CPUMilliAdded != 120 || po.MemBytesAdded != 8*186<<20 {
+		t.Fatalf("plan observed = %+v", po)
 	}
 }
 

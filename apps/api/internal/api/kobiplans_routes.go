@@ -67,10 +67,13 @@ type planSummary struct {
 	ExpiresAt              time.Time              `json:"expiresAt"`
 	CreatedBy              string                 `json:"createdBy,omitempty"`
 	Estimated              kobiplan.Savings       `json:"estimated"`
-	StepCount              int                    `json:"stepCount"`
-	AppliedCount           int                    `json:"appliedCount"`
-	ExcludedCount          int                    `json:"excludedCount"`
-	MaxRisk                kobiplan.RiskLevel     `json:"maxRisk,omitempty"`
+	// Adds: what raising requests under their usage reserves (finding #115),
+	// apart from what is freed; absent when nothing is raised.
+	Adds          *kobiplan.Savings  `json:"adds,omitempty"`
+	StepCount     int                `json:"stepCount"`
+	AppliedCount  int                `json:"appliedCount"`
+	ExcludedCount int                `json:"excludedCount"`
+	MaxRisk       kobiplan.RiskLevel `json:"maxRisk,omitempty"`
 	// NodesRemoved is how many nodes a consolidation plan's live steps take
 	// out (plans-16).
 	NodesRemoved int `json:"nodesRemoved,omitempty"`
@@ -253,7 +256,7 @@ func (h *handlers) handleListPlans(w http.ResponseWriter, r *http.Request) {
 			ID: p.ID, Title: p.Title, Kind: p.Kind, ClusterID: p.ClusterID, ClusterName: name(p.ClusterID),
 			Version: p.Version, Status: p.Status, EffectiveStatus: status, EffectiveExpiredReason: reason,
 			CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt, CreatedBy: author(p.Source),
-			Estimated: p.Impact.Estimated, StepCount: len(p.Steps), AppliedCount: appliedSteps(p.Steps),
+			Estimated: p.Impact.Estimated, Adds: p.Impact.Adds, StepCount: len(p.Steps), AppliedCount: appliedSteps(p.Steps),
 			ExcludedCount: len(p.Excluded), MaxRisk: maxRisk(p.Steps), NodesRemoved: nodesRemoved(p.Steps),
 		})
 	}

@@ -220,3 +220,36 @@ func TestBuildConsolidation_CordonedNodeStaysInThePool(t *testing.T) {
 		t.Fatalf("params = %+v", params)
 	}
 }
+
+// P35: the plan carries every pool that cannot lose its largest node today,
+// and a pool kept for want of room says what it lacks.
+func TestBuildConsolidation_Shortfalls(t *testing.T) {
+	nodes := pool(4)
+	pods := withDaemons(nodes, []PodFacts{
+		pod("node-1", "a", 3400, 13), pod("node-2", "b", 3400, 13), pod("node-3", "c", 3400, 13), pod("node-4", "d", 3400, 13),
+	})
+	p, err := BuildConsolidation(consolidationInput(nodes, pods, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Steps) != 0 || len(p.Excluded) != 1 || len(p.Shortfalls) != 1 {
+		t.Fatalf("plan = %+v", p)
+	}
+	if got, want := p.Shortfalls[0], (PoolShortfall{Pool: "general", Nodes: 4, CPUMilli: 2000, MemBytes: 5 * gib}); got != want {
+		t.Fatalf("shortfall = %+v, want %+v", got, want)
+	}
+	x := p.Excluded[0]
+	want := "4 nodes: if its largest node went, its pods would need 2 cores of CPU and 5 Gi of memory more than the other 3 can allocate. It cannot lose a node today, so none can go"
+	if x.Reason != ReasonPoolHeadroom || x.Detail != want {
+		t.Fatalf("exclusion = %+v", x)
+	}
+
+	// A pool with room to lose one carries none.
+	idle, err := BuildConsolidation(consolidationInput(nodes, withDaemons(nodes, nil), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idle.Shortfalls != nil {
+		t.Fatalf("shortfalls = %+v", idle.Shortfalls)
+	}
+}

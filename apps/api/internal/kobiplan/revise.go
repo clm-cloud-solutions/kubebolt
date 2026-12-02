@@ -11,15 +11,17 @@ import (
 
 // A person edits a pending step's values in the plan (plans-06, d85): «the
 // engine says 10m, I'd rather keep 30m». The spec's rules (revise_plan):
-//   - under the per-pod P95 the engine measured, the value is refused with
-//     that figure, and the refusal stays in the plan's notes;
+//   - under what the engine measured per pod for that container — the CPU
+//     P95, the memory peak (finding #115) — the value is refused with that
+//     figure, and the refusal stays in the plan's notes;
 //   - between the P95 and the engine's value it is taken, at high risk
 //     (below_engine_value), and the step is imposed with its author;
 //   - at or above the engine's value it is taken and is no riskier for being
 //     the person's;
 //   - the step's direction holds: a request it lowers stays under today's
-//     value (at or above it saves nothing), a limit it raises stays above
-//     today's. Refused like a value under the P95.
+//     value (at or above it saves nothing), a request it raises stays above
+//     it, and a limit it raises stays above today's. Refused like a value
+//     under the P95.
 //
 // Only the values the step already changes can be edited: a step is one
 // change, and adding another dimension would be a new step.
@@ -68,7 +70,7 @@ func (p *Plan) ReviseStep(stepID string, values SetResourcesParams, pricing Pric
 
 // checkValues fits the person's values to the step: the same containers and
 // dimensions, each a quantity above zero written the canonical way, a limit
-// not under its request, and nothing under the per-pod P95.
+// not under its request, and nothing under what the engine measured per pod.
 func (s Step) checkValues(values SetResourcesParams) (SetResourcesParams, error) {
 	params, err := DecodeSetResources(s.Params)
 	if err != nil {
@@ -104,13 +106,19 @@ func (s Step) checkValues(values SetResourcesParams) (SetResourcesParams, error)
 			if err != nil || q.Sign() <= 0 {
 				return values, fmt.Errorf("%s %q is not a quantity above zero", d.words(), *g)
 			}
-			if floor := floors[d.memory]; floor > 0 && milliOrBytes(q.String(), d.memory) < floor {
-				return values, &ValueRejected{Reason: fmt.Sprintf("%s %s is under the %s per pod the engine measured as the P95; the step keeps %s",
-					d.words(), q.String(), floorQuantity(floor, d.memory), *w)}
+			if floor, what := floors(want.Container, d.memory); floor > 0 && milliOrBytes(q.String(), d.memory) < floor {
+				return values, &ValueRejected{Reason: fmt.Sprintf("%s %s is under the %s per pod the engine measured as the %s; the step keeps %s",
+					d.words(), q.String(), floorQuantity(floor, d.memory), what, *w)}
 			}
 			if today := d.get(was); today != nil {
+				// A request the step raises (its pods use more than they reserve,
+				// finding #115) must stay above today's; one it lowers, under it.
+				raises := d.request && cmpQuantity(*w, *today) > 0
 				switch c := cmpQuantity(q.String(), *today); {
-				case d.request && c >= 0:
+				case raises && c <= 0:
+					return values, &ValueRejected{Reason: fmt.Sprintf("%s %s is not above today's %s: the step raises it because the pods use more than they reserve; the step keeps %s",
+						d.words(), q.String(), *today, *w)}
+				case d.request && !raises && c >= 0:
 					return values, &ValueRejected{Reason: fmt.Sprintf("%s %s is not under today's %s: the step lowers it, and a value at or above today's saves nothing; the step keeps %s",
 						d.words(), q.String(), *today, *w)}
 				case !d.request && c <= 0:
@@ -139,26 +147,55 @@ func (s Step) checkValues(values SetResourcesParams) (SetResourcesParams, error)
 	return out, nil
 }
 
-// stepFloors is the per-pod P95 the step's evidence holds, rounded up: CPU in
-// millicores (false) and memory in bytes (true). Zero when it is not known.
-func stepFloors(s Step) map[bool]int64 {
-	var ev struct {
-		Pods int `json:"pods"`
-		CPU  struct {
-			P95 int64 `json:"p95"`
-		} `json:"cpu"`
-		Mem struct {
-			P95 int64 `json:"p95"`
-		} `json:"mem"`
+// stepFloors is what the engine measured per pod, for one container: the CPU
+// P95 in millicores and the memory peak in bytes, with which of the two it is
+// (finding #115). A plan from before kept one figure per step, the workload's
+// total P95, which is divided by its pods. Zero when it is not known.
+func stepFloors(s Step) func(container string, memory bool) (int64, string) {
+	none := func(string, bool) (int64, string) { return 0, "" }
+	type usage struct {
+		P95  int64 `json:"p95"`
+		Peak int64 `json:"peak"`
 	}
-	out := map[bool]int64{}
-	if len(s.Evidence) == 0 || json.Unmarshal(s.Evidence, &ev) != nil || ev.Pods < 1 {
-		return out
+	var ev struct {
+		Pods       int   `json:"pods"`
+		CPU        usage `json:"cpu"`
+		Mem        usage `json:"mem"`
+		Containers []struct {
+			Name string `json:"name"`
+			CPU  usage  `json:"cpu"`
+			Mem  usage  `json:"mem"`
+		} `json:"containers"`
+	}
+	if len(s.Evidence) == 0 || json.Unmarshal(s.Evidence, &ev) != nil {
+		return none
+	}
+	if len(ev.Containers) > 0 {
+		by := make(map[string]struct{ cpu, mem usage }, len(ev.Containers))
+		for _, c := range ev.Containers {
+			by[c.Name] = struct{ cpu, mem usage }{c.CPU, c.Mem}
+		}
+		return func(container string, memory bool) (int64, string) {
+			u := by[container]
+			if !memory {
+				return u.cpu.P95, "P95"
+			}
+			if u.mem.Peak > 0 {
+				return u.mem.Peak, "peak"
+			}
+			return u.mem.P95, "P95"
+		}
+	}
+	if ev.Pods < 1 {
+		return none
 	}
 	ceil := func(v int64) int64 { return (v + int64(ev.Pods) - 1) / int64(ev.Pods) }
-	out[false] = ceil(ev.CPU.P95)
-	out[true] = ceil(ev.Mem.P95)
-	return out
+	return func(_ string, memory bool) (int64, string) {
+		if memory {
+			return ceil(ev.Mem.P95), "P95"
+		}
+		return ceil(ev.CPU.P95), "P95"
+	}
 }
 
 func floorQuantity(v int64, memory bool) string {

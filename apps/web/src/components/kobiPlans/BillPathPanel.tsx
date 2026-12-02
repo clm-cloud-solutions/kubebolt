@@ -15,7 +15,9 @@ import { MINUS, formatPlanMoney, freedUnits, planPath, poolLabel } from '@/utils
 //
 // Right-sizing's column shows what the capacity it frees costs at list
 // prices, hatched and marked «not in total»: that is its impact, but the nodes
-// stay, so the path goes on at the bill's level (26-nov).
+// stay, so the path goes on at the bill's level (26-nov). A right-sizing plan
+// fits requests both ways (finding #115): what its raised requests reserve
+// more is a second hatched bar above the bill's level, never netted.
 //
 // Without a cluster it is the fleet's (26-nov): the same columns over the
 // bills of every cluster with live plans, then each cluster's row, which opens
@@ -62,18 +64,26 @@ export function BillPathBody({ path, fleet = false, onPickCluster }: { path: Pla
     memBytes: path.rightsizing.reduce((n, r) => n + r.estimated.memBytes, 0),
     money: null,
   })
+  const added = freedUnits({
+    cpuMilli: path.rightsizing.reduce((n, r) => n + (r.adds?.cpuMilli ?? 0), 0),
+    memBytes: path.rightsizing.reduce((n, r) => n + (r.adds?.memBytes ?? 0), 0),
+    money: null,
+  })
   const pools = path.consolidation.flatMap((c) => c.pools)
   // What the right-sizing plans free, at list prices, in the bill's currency.
   const idle = path.rightsizing.reduce((sum, r) => sum + (r.estimated.money && r.estimated.money.currency === cur ? r.estimated.money.monthly : 0), 0)
+  // And what their raised requests reserve more, apart (finding #115).
+  const reserved = path.rightsizing.reduce((sum, r) => sum + (r.adds?.money && r.adds.money.currency === cur ? r.adds.money.monthly : 0), 0)
   const rsSteps = path.rightsizing.reduce((n, r) => n + r.stepCount, 0)
   const rsApplied = path.rightsizing.reduce((n, r) => n + r.appliedCount, 0)
 
   // The axis starts below the lowest bar so a change of a tenth reads; the
   // caption says where it starts.
   const floor = Math.min(reachable, bill.monthly - idle)
-  const step = niceStep(Math.max(bill.monthly - floor, bill.monthly * 0.1))
+  const top = bill.monthly + reserved
+  const step = niceStep(Math.max(top - floor, bill.monthly * 0.1))
   const lo = Math.max(0, Math.floor((floor - step * 1.5) / step) * step)
-  const hi = Math.ceil((bill.monthly + step * 0.25) / step) * step
+  const hi = Math.ceil((top + step * 0.25) / step) * step
   // Inset from the top so the highest tick's label is not cut.
   const y = (v: number) => TOP_INSET + ((hi - v) / (hi - lo)) * (CHART_H - TOP_INSET)
   const ticks: number[] = []
@@ -86,12 +96,13 @@ export function BillPathBody({ path, fleet = false, onPickCluster }: { path: Pla
     { label: 'Bill today', sub: 'nodes, disks, load balancers and fee', bar: { from: lo, to: bill.monthly, kind: 'bill' }, value: amount(bill.monthly) },
     {
       label: 'Right-sizing',
-      tag: idle > 0 ? 'not in total' : undefined,
-      sub: rightsizingWords(path.rightsizing.length, freed, rsApplied, rsSteps),
+      tag: idle > 0 || reserved > 0 ? 'not in total' : undefined,
+      sub: rightsizingWords(path.rightsizing.length, freed, added, rsApplied, rsSteps),
       to: rs && planPath(rs.id),
       bar: idle > 0 ? { from: bill.monthly - idle, to: bill.monthly, kind: 'idle' } : { from: bill.monthly, to: bill.monthly, kind: 'flat' },
       // No price, no figure: a «0.00» would read as no impact.
-      value: idle > 0 || path.rightsizing.length === 0 ? amount(idle) : undefined,
+      value: idle > 0 || (path.rightsizing.length === 0 && reserved === 0) ? amount(idle) : undefined,
+      extra: reserved > 0 ? { from: bill.monthly, to: bill.monthly + reserved, value: `+${amount(reserved)}` } : undefined,
     },
     {
       label: 'Consolidation',
@@ -128,7 +139,7 @@ export function BillPathBody({ path, fleet = false, onPickCluster }: { path: Pla
               : `${formatPlanMoney(bill.monthly, cur)} a month today${fleet ? ` across ${clusters.length === 1 ? 'one cluster' : `${clusters.length} clusters`}` : ''}: no node is planned to go yet`}
           </h2>
           <p className="text-[13px] leading-5 text-kb-text-secondary">
-            Right-sizing frees capacity, but the bill moves only when consolidation removes the node left over. OpenCost list prices: with Savings Plans or
+            Right-sizing fits requests to what the pods use, but the bill moves only when consolidation removes the node left over. OpenCost list prices: with Savings Plans or
             reservations the real saving can be smaller.
           </p>
         </div>
@@ -203,8 +214,14 @@ export function BillPathBody({ path, fleet = false, onPickCluster }: { path: Pla
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-kb-border text-[12px] text-kb-text-tertiary">
         <span>
-          Axis from {formatPlanMoney(lo, cur)}.{' '}
-          {idle > 0 && 'Right-sizing shows what the capacity it frees costs at list prices: the nodes stay, so it is not in the total until consolidation removes one. '}
+          Axis from {formatPlanMoney(lo, cur)}. The bill today is the last hour&apos;s cost at a month&apos;s rate, as Cost reads it.{' '}
+          {idle > 0 && reserved > 0
+            ? 'Right-sizing shows, at list prices, what the capacity it frees and the capacity it reserves more cost: the nodes stay, so neither is in the total until a node goes or comes. '
+            : idle > 0
+              ? 'Right-sizing shows what the capacity it frees costs at list prices: the nodes stay, so it is not in the total until consolidation removes one. '
+              : reserved > 0
+                ? 'Right-sizing shows what the capacity it reserves more costs at list prices: the nodes stay, so it is not in the total. '
+                : ''}
           Cross-zone network is not in it: nothing measures it yet.{' '}
           {fleet ? 'Each cluster opens its own path' : 'Each name opens its plan'}; the measured bill comes 7 days after a plan is applied.
         </span>
@@ -222,6 +239,9 @@ interface Column {
   to?: string
   bar?: { from: number; to: number; kind: 'bill' | 'flat' | 'cut' | 'reach' | 'idle' }
   value?: string
+  // extra: right-sizing's raised requests (finding #115), hatched above the
+  // level the column ends at, with its own figure.
+  extra?: { from: number; to: number; value: string }
   soon?: boolean
   level?: number
 }
@@ -234,6 +254,11 @@ const BAR_STYLE: Record<string, React.CSSProperties> = {
   idle: {
     background: 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--kb-text-tertiary) 22%, transparent) 0 5px, transparent 5px 10px)',
     border: '1px dashed color-mix(in srgb, var(--kb-text-tertiary) 70%, transparent)',
+  },
+  // Hatched too, in the colour «added» has in the plan's view.
+  reserve: {
+    background: `repeating-linear-gradient(135deg, color-mix(in srgb, ${KPI_COLOR.info} 28%, transparent) 0 5px, transparent 5px 10px)`,
+    border: `1px dashed color-mix(in srgb, ${KPI_COLOR.info} 75%, transparent)`,
   },
 }
 
@@ -275,9 +300,31 @@ function BarCell({ column: c, y, next }: { column: Column; y: (v: number) => num
           {c.value}
         </span>
       )}
+      {c.extra && <ExtraBar extra={c.extra} y={y} />}
       {/* The connector to the next bar, at the level this one ends. */}
       {next && !next.soon && <span className="absolute left-[88%] -right-[12%]" style={{ top: y(end), borderTop: CONNECTOR }} />}
     </div>
+  )
+}
+
+// ExtraBar: what right-sizing reserves more, above the bill's level, its
+// figure in the bar or above it when the bar is too thin.
+function ExtraBar({ extra, y }: { extra: NonNullable<Column['extra']>; y: (v: number) => number }) {
+  const top = y(extra.to)
+  const height = Math.max(y(extra.from) - top, 2)
+  const inside = height >= MIN_LABEL_H
+  const label = <span className={`text-[12px] font-mono px-1 rounded-sm text-kb-text-secondary ${inside ? 'bg-kb-card' : ''}`}>{extra.value}</span>
+  return (
+    <>
+      <span className="absolute left-[12%] right-[12%] rounded-sm flex items-center justify-center" style={{ top, height, ...BAR_STYLE.reserve }}>
+        {inside && label}
+      </span>
+      {!inside && (
+        <span className="absolute left-0 right-0 text-center" style={{ top: top - 20 }}>
+          {label}
+        </span>
+      )}
+    </>
   )
 }
 
@@ -333,11 +380,14 @@ function listWords(names: string[]): string {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-// rightsizingWords: what the live right-sizing plans free, and how far they
-// are applied.
-function rightsizingWords(plans: number, freed: string | null, applied: number, steps: number): string {
+// rightsizingWords: what the live right-sizing plans free, what their raised
+// requests reserve more (finding #115), and how far they are applied.
+export function rightsizingWords(plans: number, freed: string | null, added: string | null, applied: number, steps: number): string {
   if (plans === 0) return 'no live plan'
-  const what = freed ?? 'capacity'
-  if (steps > 0 && applied >= steps) return `freed ${what}, left idle`
-  return `frees ${what}, left idle${applied > 0 ? ` · ${applied} of ${steps} steps applied` : ''}`
+  const done = steps > 0 && applied >= steps
+  const parts: string[] = []
+  if (freed || !added) parts.push(`${done ? 'freed' : 'frees'} ${freed ?? 'capacity'}, left idle`)
+  if (added) parts.push(`${done ? 'reserved' : 'reserves'} ${added} more`)
+  if (!done && applied > 0) parts.push(`${applied} of ${steps} steps applied`)
+  return parts.join(' · ')
 }

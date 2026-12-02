@@ -60,7 +60,7 @@ describe('PlansListPage', () => {
     expect(listPlans).toHaveBeenCalledWith({ status: ['draft', 'exported'], cluster: undefined, limit: 200 })
     expect(screen.getByText('Preview')).toBeTruthy()
     // What it frees: the money and what it is the price of, never «savings».
-    expect(screen.getByText('Frees')).toBeTruthy()
+    expect(screen.getByText('Frees · adds')).toBeTruthy()
     expect(screen.queryByText('Savings')).toBeNull()
     expect(screen.getByText(/6[.,]97/)).toBeTruthy()
     expect(screen.getByText('330m CPU')).toBeTruthy()
@@ -161,7 +161,7 @@ describe('PlansListPage', () => {
     renderPage()
     expect(await screen.findByText('not in total')).toBeInTheDocument()
     expect(screen.getByText(/^41[.,]20$/)).toBeInTheDocument()
-    expect(screen.getByText('freed 785m CPU · 146 MiB memory, left idle')).toBeInTheDocument()
+    expect(screen.getByText('freed 785m CPU · 146 Mi memory, left idle')).toBeInTheDocument()
     expect(screen.getByText(/the nodes stay, so it is not in the total until consolidation removes one/)).toBeInTheDocument()
     // The bill does not move: nothing reachable to show apart.
     expect(screen.getByText(/a month today: no node is planned to go yet$/)).toBeInTheDocument()

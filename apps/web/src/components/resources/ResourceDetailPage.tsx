@@ -47,6 +47,7 @@ import { PortForwardButton, PortForwardNote } from './PortForwardButton'
 import { AskCopilotButton } from '@/components/copilot/AskCopilotButton'
 import { useAuth } from '@/contexts/AuthContext'
 import { formatAge, formatCPU, formatMemory } from '@/utils/formatters'
+import { nodePoolOf, poolKind } from '@/utils/nodePool'
 import type { ResourceItem } from '@/types/kubernetes'
 import { NodeNetworkNote, WorkloadNodeNetworkNote } from './NodeNetworkNote'
 import { PodsPager, usePodPages } from './WorkloadPodsPages'
@@ -560,6 +561,12 @@ function OverviewTab({ type, item }: { type: string; item: ResourceItem }) {
             <InfoField label="Selector"><Labels labels={extractSelector(item.selector)} /></InfoField>
           )}
 
+          {type === 'nodes' && nodePoolOf(item).pool && (
+            <InfoField label="Node pool">
+              <span className="font-mono">{nodePoolOf(item).pool}</span>
+              <span className="text-kb-text-tertiary"> · {poolKind(nodePoolOf(item).source)}</span>
+            </InfoField>
+          )}
           {type === 'nodes' && <InfoField label="OS Image">{String(item.osImage ?? '-')}</InfoField>}
           {type === 'nodes' && <InfoField label="Runtime">{String(item.containerRuntime ?? '-')}</InfoField>}
           {type === 'nodes' && <InfoField label="CPU Allocatable">{item.cpuAllocatable != null ? `${item.cpuAllocatable} cores` : '-'}</InfoField>}

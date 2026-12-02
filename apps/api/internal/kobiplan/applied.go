@@ -183,7 +183,7 @@ func (p *Plan) takeValues(i int, values SetResourcesParams, risk RiskLevel, reas
 	before, _ := DecodeSetResources(s.Before)
 	pods := stepPods(*s)
 	var newParams, rollback []ContainerResources
-	var cpuSaved, memSaved int64
+	var cpuSaved, memSaved, cpuAdded, memAdded int64
 	for _, want := range params.Containers {
 		got, ok := findContainer(values, want.Container, want.InitContainer)
 		if !ok {
@@ -202,12 +202,15 @@ func (p *Plan) takeValues(i int, values SetResourcesParams, risk RiskLevel, reas
 				d.set(&back, *b)
 				if d.request {
 					saved := (milliOrBytes(*b, d.memory) - milliOrBytes(*g, d.memory)) * int64(pods)
-					if saved > 0 { // a value that saves nothing is recorded with nothing saved
-						if d.memory {
-							memSaved += saved
-						} else {
-							cpuSaved += saved
-						}
+					switch {
+					case saved > 0 && d.memory:
+						memSaved += saved
+					case saved > 0:
+						cpuSaved += saved
+					case saved < 0 && d.memory: // a raised request adds (finding #115)
+						memAdded -= saved
+					case saved < 0:
+						cpuAdded -= saved
 					}
 				}
 			}
@@ -225,26 +228,52 @@ func (p *Plan) takeValues(i int, values SetResourcesParams, risk RiskLevel, reas
 	s.Imposed = true
 	s.Risk, s.RiskReasons = risk, reasons
 	s.Impact.Estimated = Savings{CPUMilli: cpuSaved, MemBytes: memSaved}
+	s.Impact.Adds = nil
+	if cpuAdded > 0 || memAdded > 0 {
+		s.Impact.Adds = &Savings{CPUMilli: cpuAdded, MemBytes: memAdded}
+	}
 	p.recomputeEstimate(pricing)
 	return nil
 }
 
 // recomputeEstimate prices every step again and sums them, the way
-// BuildRightsizing does: the total is the sum of the amounts shown.
+// BuildRightsizing does: the total is the sum of the amounts shown. What the
+// raised requests add is summed apart (finding #115).
 func (p *Plan) recomputeEstimate(pricing Pricing) {
 	var cpu, mem int64
-	var money float64
+	var money, addedMoney float64
+	var added Savings
 	priced := pricing.Rates.Available()
+	price := func(c, m int64) float64 {
+		return costmodel.Round2(costmodel.MonthlySavings(c, m, pricing.Rates) * pricing.Factor)
+	}
 	for k := range p.Steps {
 		e := &p.Steps[k].Impact.Estimated
 		cpu += e.CPUMilli
 		mem += e.MemBytes
 		e.Money = nil
 		if priced {
-			v := costmodel.Round2(costmodel.MonthlySavings(e.CPUMilli, e.MemBytes, pricing.Rates) * pricing.Factor)
+			v := price(e.CPUMilli, e.MemBytes)
 			e.Money = &Money{Monthly: v, Currency: pricing.Currency, Source: pricing.Source}
 			money += v
 		}
+		if a := p.Steps[k].Impact.Adds; a != nil {
+			added.CPUMilli += a.CPUMilli
+			added.MemBytes += a.MemBytes
+			a.Money = nil
+			if priced {
+				v := price(a.CPUMilli, a.MemBytes)
+				a.Money = &Money{Monthly: v, Currency: pricing.Currency, Source: pricing.Source}
+				addedMoney += v
+			}
+		}
+	}
+	p.Impact.Adds = nil
+	if added.CPUMilli > 0 || added.MemBytes > 0 {
+		if priced {
+			added.Money = &Money{Monthly: costmodel.Round2(addedMoney), Currency: pricing.Currency, Source: pricing.Source}
+		}
+		p.Impact.Adds = &added
 	}
 	p.Impact.Estimated.CPUMilli, p.Impact.Estimated.MemBytes = cpu, mem
 	if priced {

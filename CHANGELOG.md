@@ -6,6 +6,131 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.1] — 2026-12-02
+
+Right-sizing recommends values that keep what workloads use, and a plan
+raises what is too low as well as lowering what is too high. The menu says
+how to move between Home and a cluster, and the Nodes page names each node's
+pool. The web moves to React Router 7, past CVE-2026-139998.
+
+This is a drop-in upgrade over 2.8.0. There is no migration and the chart has
+no new values. The agent stays at 1.4.11.
+
+### Fixed
+
+- **The menu says how to move between Home and a cluster.** Inside a cluster
+  the only way back was a small «Fleet» crumb in the topbar, and it led to
+  Fleet, not Home; from Home, nothing in the menu said how to enter a cluster.
+  The cluster menu now opens with «Home» and names its cluster over the menu,
+  and the crumb reads «Home». The global menu lists the clusters, worst first
+  with their warnings and the last one opened marked, each one click from its
+  Overview, and «All clusters» opens Fleet. From Home the cluster selector
+  reads «Clusters», is wider, and marks the last one opened, and Your fleet's
+  rows say «Open» under the pointer.
+
+- **The Nodes page names each node's pool.** A cluster with two EKS node
+  groups showed its nodes with no way to tell them apart. Each node now
+  carries its pool (EKS node group, AKS or GKE node pool, Karpenter
+  NodePool), read from its labels by the same rule the plans use: on the
+  cards, in a Pool column of the table, in the node's detail and in Kobi's
+  node listing. With two or more pools, a filter narrows the list to one,
+  kept in the address so a filtered view can be shared.
+
+- **A pod that has just started no longer inflates right-sizing.** The
+  busiest pod's CPU P95 over a few samples is its start-up burst: a pod an
+  hour old read 98m where it uses 8m, and set its workload's request to
+  120m. Only pods with at least the minimum history (the same setting the
+  cluster needs) count, for the CPU P95, the memory P95 and the peak; a
+  workload none of whose pods has it yet gets no recommendation. The
+  measured usage is rounded up as well: rounded to the nearest, a CPU P95
+  of 100.226m read as 100m and its new request came out at 120m, under the
+  120.27m the rule asks for.
+
+- **Right-sizing raises a request the pods exceed by a quarter, however small
+  the raise.** A raise under 50m / 100Mi per pod was never suggested, so a
+  container using 1.9× a 64Mi request went unflagged: raising it was 76Mi.
+  Under memory pressure such a pod is the first one evicted, whatever the
+  size. A raise is now suggested when it reaches the floor or when the usage
+  is 25 % or more over the request; cuts keep the floor.
+
+- **Right-sizing no longer recommends values under what workloads use.** A plan
+  reviewed against 30 days of usage held its measurements, but its rules cut
+  too far: values under a pod's own P95 or peak, a memory request cut to 10Mi,
+  near-limit and under-requested workloads not flagged.
+  - Each container is measured on the busiest pod of its workload: its CPU P95
+    and its memory peak over 7 days. The engine used to sum every pod and divide
+    afterwards, so a DaemonSet got its pods' average, and a pod with two
+    containers was left out. Every value is per pod and per container, the same
+    in Capacity, Cost, Kobi and Plans.
+  - A memory request covers the peak + 15 %, CPU stays at P95 × 1.2, rounded up
+    (never to the nearest), never under 25m / 32Mi. One step lowers a request by
+    half at most.
+  - A request the pods already exceed is raised, in the engine, the screens and
+    the plans (medium risk). A right-sizing plan fits requests both ways and may
+    reserve more than it frees: the plan's view, the plans list and Kobi's card
+    show what it frees and what it adds side by side, never netted, and a plan
+    that reserves more no longer invites a consolidation plan. Kobi presents it
+    the same way.
+  - Capacity's right-sizing list shows one pod's values as a manifest takes them
+    («Memory request 64 → 250 Mi»), limits included; its tooltip explains each
+    value and gives the total over the pods. A plan step's total says over how
+    many pods, and memory reads in Mi and Gi everywhere.
+  - A workload with no request or limit is still not a plan step (a step needs a
+    value to roll back to), but its exclusion now gives the first values the
+    engine suggests instead of saying it has none.
+  - Right-sizing reads the 7 days of usage at most once an hour per cluster,
+    in the background: a page no longer waits on those queries (measured at
+    about 2.75 s of VictoriaMetrics on an 800-pod cluster) except the first
+    time a cluster is read, and readers arriving together share one read.
+    Requests and limits are read live, so an applied step shows on the next
+    read. Its queries have their own client (`rightsizing`) with its own
+    timeout, apart from the dashboards' 15 s.
+  - A right-sizing plan's observed impact heads with what the plan changed;
+    the cluster's bill rides beside it as context, its run-rate before and
+    after with the nodes on each side («5 → 8 nodes»). Comparing a 7-day
+    average before export with the window after counted every node that came
+    or went in between as the plan's doing. The bill's path reads «the bill
+    today» as the run-rate too, the last hour's cost at a month's rate, as
+    the Cost tab does.
+  - A plan's measured impact counts what its raised requests reserve more,
+    apart from what it freed: the observed impact compares both with the
+    estimate, OpenCost's allocation reads before → after (a raise is not idle
+    capacity), and a bill that did not fall is no longer «no saving yet» for a
+    plan that raises. Its figures say over how many pods they add up, with a
+    bar per resource and direction against its estimate. Until a plan is
+    done, the card shows how much of the plan's estimate the steps measured
+    so far reached, marked as partial, instead of a fixed seven-day counter.
+  - Near-limit is usage at 80 % of the limit, per pod: it used to also need the
+    usage within 100Mi of the limit, summed over the pods.
+  - An Argo CD label naming an Application the cluster does not have no longer
+    makes Argo CD the owner: the next marker decides, with a note in the plan.
+
+- **A plan's Helm export places what it can and says why it cannot.**
+  - A workload changed outside Helm, so the cluster runs a value the
+    release's values do not hold, is no longer left «not placed»: the step's
+    value goes in the values file like any other, in the block that names
+    the workload, with a line that says what the cluster runs and what the
+    values say.
+  - Two identical blocks no longer tie when one sits under a section that is
+    turned off (`enabled: false`), as the OpenCost chart's exporter and UI do.
+  - The export ends with what the plan left out, each with its reason, as the
+    plan's view shows it.
+
+- **Plans, the insight history and Kobi name a cluster no agent connects.** A
+  cluster's name was read only under its agent context, so the cluster a Helm
+  install runs in, or a kubeconfig context, showed by its UID. It now shows
+  the name it was given, else its context's name.
+
+### Security
+
+- **The web moves to React Router 7.** `react-router-dom` 6.30.6 carried
+  CVE-2026-139998 (HIGH, a ReDoS in `matchPath` / `matchRoutes`), fixed only
+  from 7.18.3: the 6.x line has no fix. It goes to 7.18.5 (published
+  2026-10-27), which brings `cookie` 1.1.1 and `set-cookie-parser` 2.7.3 and
+  drops `@remix-run/router`; none of them runs an install script. Routes and
+  imports do not change: the app uses only `BrowserRouter`, `Routes`, `Route`,
+  the links and the hooks, all still imported from `react-router-dom`.
+
 ## [2.8.0] — 2026-11-30
 
 Kobi Plans reaches its first release as a Preview, with right-sizing plans

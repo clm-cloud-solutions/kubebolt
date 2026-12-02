@@ -6,16 +6,23 @@ import type { Recommendation } from '@/hooks/useRightSizing'
 
 vi.mock('@/components/copilot/AskCopilotButton', () => ({ AskCopilotButton: () => null }))
 
-const over = (name: string, namespace: string, kind: string, request: number, suggest: number, managedBy?: string): Recommendation => ({
-  name,
-  namespace,
-  kind,
-  severity: 'warning',
-  reason: 'over-provisioned',
-  cpu: { state: 'over', request, limit: 0, p95: suggest - 5, suggest },
-  mem: { state: 'ok', request: 0, limit: 0, p95: 0, suggest: 0 },
-  managedBy,
-})
+// Per pod and per container, as the engine gives them (finding #115).
+const over = (name: string, namespace: string, kind: string, request: number, suggest: number, managedBy?: string, pods = 1): Recommendation => {
+  const cpu = { state: 'over' as const, request, limit: 0, p95: suggest - 5, suggestRequest: suggest }
+  const mem = { state: 'ok' as const, request: 0, limit: 0, p95: 0 }
+  return {
+    name,
+    namespace,
+    kind,
+    severity: 'warning',
+    reason: 'over-provisioned',
+    pods,
+    cpu,
+    mem,
+    containers: [{ name: 'app', cpu, mem }],
+    managedBy,
+  }
+}
 
 describe('CostRightsizing', () => {
   // P17 (plans-12): what the cloud provider reconciles is named, priced at
@@ -39,6 +46,23 @@ describe('CostRightsizing', () => {
     expect(rows[1].textContent).toContain('managed by AKS · only the provider can resize it')
     expect(rows[1].textContent).toContain('not counted')
     expect(rows[1].textContent).not.toMatch(/\/mo/)
+  })
+
+  // Every value is per pod: what a workload frees is that × its pods.
+  it('frees the per-pod change times the pods', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <CostRightsizing
+          recs={[over('web', 'shop', 'Deployment', 1000, 500, undefined, 3)]}
+          rates={{ cpuCoreHourly: 0.03, ramGiBHourly: 0.004, available: true }}
+          savingsMonthly={32.85}
+          rightSizing="recs"
+          minHistoryHours={48}
+        />
+      </MemoryRouter>,
+    )
+    // 500m × 3 pods.
+    expect(container.textContent).toContain('−1.5 cores reclaimable')
   })
 
   // What rightsizing frees is the price of capacity, not a saving: the bill

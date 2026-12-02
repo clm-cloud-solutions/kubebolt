@@ -408,7 +408,7 @@ function presentFindingDetail(i: Record<string, unknown>): ToolPresentation {
 }
 
 function presentRightSizing(i: Record<string, unknown>): ToolPresentation {
-  const bits = ['7d P95']
+  const bits = ['7 days · busiest pod']
   for (const k of ['namespace', 'severity']) {
     const v = str(i[k])
     if (v) bits.push(v)

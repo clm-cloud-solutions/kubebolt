@@ -27,6 +27,7 @@ import {
   formatPlanMoney,
   formatShare,
   freedUnits,
+  reservesMore,
   historyWords,
   nodeCounts,
   ownerWords,
@@ -37,6 +38,7 @@ import {
   poolLabel,
   removeNodesOf,
   riskReasonWords,
+  shortfallWords,
   statusWords,
   stepWaits,
   verifyWindowMs,
@@ -116,6 +118,22 @@ export function ConsolidationPlanView({ plan }: { plan: KobiPlanView }) {
               <span className="block h-full rounded-full" style={{ width: `${d.stepCount ? (d.appliedCount / d.stepCount) * 100 : 0}%`, background: WAIT_COLOR }} />
             </span>
             {d.appliedCount} of {d.stepCount} applied
+          </div>
+        </div>
+      ))}
+
+      {(plan.shortfalls ?? []).map((sf) => (
+        <div
+          key={sf.pool}
+          className="flex items-start gap-3 rounded-xl border px-5 py-3.5"
+          style={{ borderColor: `${WAIT_COLOR}59`, background: `color-mix(in srgb, ${WAIT_COLOR} 6%, var(--kb-card))` }}
+        >
+          <AlertTriangle size={15} className="mt-0.5 shrink-0" style={{ color: WAIT_COLOR }} />
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold text-kb-text-primary">{sentenceStart(poolLabel(sf.pool))} can&apos;t lose a node today</div>
+            <div className="text-[13px] text-kb-text-secondary">
+              {shortfallWords(sf)} Measured on today&apos;s requests and use, before any change; the plan takes no node from it.
+            </div>
           </div>
         </div>
       ))}
@@ -245,6 +263,8 @@ export function ConsolidationPlanView({ plan }: { plan: KobiPlanView }) {
     </div>
   )
 }
+
+const sentenceStart = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // NodeBar: one segment per node, the ones that stay filled and the ones that
 // go outlined.
@@ -523,6 +543,9 @@ export function ConsolidationLink({ plan }: { plan: KobiPlanView }) {
     )
   }
 
+  // A plan that reserves more than it frees (finding #115) leaves no idle
+  // capacity to consolidate: the card would invite a plan with nothing to do.
+  if (reservesMore(plan.impact)) return null
   // Kobi is reached by its own button, and only when it is configured. Where
   // consolidation is not offered (the community edition, or Free) the card
   // still says why the bill does not move, and where it comes with.

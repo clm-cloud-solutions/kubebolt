@@ -106,9 +106,21 @@ export function CreatedBy({ plan }: { plan: KobiPlanView }) {
 // ObservedImpact: the plan's observed-impact card, the memory it freed set
 // apart in its sentence.
 export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
-  const { highlight, description, compare, bills, progress, ...card } = observedImpact(plan)
+  const { highlight, description, compare, bars, bills, progress, ...card } = observedImpact(plan)
   let viz: React.ReactNode
-  if (compare) {
+  if (bars) {
+    viz = (
+      <BarList
+        max={100}
+        rows={bars.map((b) => ({
+          label: <Label wide>{b.label}</Label>,
+          value: b.share,
+          display: b.display,
+          color: b.tone === 'added' ? KPI_COLOR.info : KPI_COLOR.ok,
+        }))}
+      />
+    )
+  } else if (compare) {
     const fmt = compare.dim === 'cpu' ? formatCpuMilli : formatMemBytes
     viz = (
       <BarList
@@ -144,8 +156,10 @@ export function ObservedImpact({ plan }: { plan: KobiPlanView }) {
 }
 
 // Label: one width for a comparison's labels, so its bars start together.
-function Label({ children }: { children: React.ReactNode }) {
-  return <span className="inline-block w-[66px]">{children}</span>
+function Label({ children, wide }: { children: React.ReactNode; wide?: boolean }) {
+  // In characters: a fixed pixel width cut «estimated» once the text floor
+  // or the density setting grew the type. Wide: «memory added».
+  return <span className={`inline-block ${wide ? 'w-[12.5ch]' : 'w-[9.5ch]'}`}>{children}</span>
 }
 
 // FreesSplit: the «capacity it frees» chart. What the plan's workloads
@@ -167,6 +181,34 @@ export function FreesSplit({ plan }: { plan: KobiPlanView }) {
       ]}
       left={`${fmt(before - freed)} stays`}
       right={`${fmt(freed)} freed of ${fmt(before)}`}
+    />
+  )
+}
+
+// ChangeSplit is FreesSplit for a plan that also raises requests (finding
+// #115): what the changed requests come to before and after, what is freed and
+// what is added, each its own segment. It never nets one against the other.
+export function ChangeSplit({ plan }: { plan: KobiPlanView }) {
+  const est = plan.impact.estimated
+  const adds = plan.impact.adds
+  const addedCpu = adds?.cpuMilli ?? 0
+  const addedMem = adds?.memBytes ?? 0
+  const dim = est.cpuMilli > 0 || addedCpu > 0 ? 'cpu' : est.memBytes > 0 || addedMem > 0 ? 'mem' : null
+  if (!dim) return null
+  const freed = dim === 'cpu' ? est.cpuMilli : est.memBytes
+  const added = dim === 'cpu' ? addedCpu : addedMem
+  const before = requestedBefore(plan, dim)
+  if (before === null || before < freed || before <= 0) return null
+  const fmt = dim === 'cpu' ? formatCpuMilli : formatMemBytes
+  return (
+    <SplitBar
+      parts={[
+        { value: before - freed, color: KPI_COLOR.muted },
+        { value: freed, color: KPI_COLOR.ok },
+        { value: added, color: KPI_COLOR.info },
+      ]}
+      left={`${fmt(before)} → ${fmt(before - freed + added)} ${dim === 'cpu' ? 'CPU' : 'memory'}`}
+      right={[freed > 0 && `${fmt(freed)} freed`, added > 0 && `${fmt(added)} added`].filter(Boolean).join(' · ')}
     />
   )
 }

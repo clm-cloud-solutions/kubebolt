@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
 import { useResources } from '@/hooks/useResources'
@@ -29,6 +29,7 @@ import {
   type NodeStress,
 } from '@/hooks/useNodeStress'
 import type { ResourceItem } from '@/types/kubernetes'
+import { inPool, nodePoolOf, poolCounts, poolKind } from '@/utils/nodePool'
 
 function NodeCard({
   node,
@@ -76,7 +77,7 @@ function NodeCard({
               </span>
             )}
           </div>
-          <div className="text-[10px] font-mono text-kb-text-tertiary">
+          <div className="text-[10px] font-mono text-kb-text-tertiary truncate" title={poolTitle(node)}>
             {nodeMeta(node)}
           </div>
         </div>
@@ -251,12 +252,14 @@ function psiColor(v: number): string {
   return '#555770'
 }
 
-// nodeMeta — instance type · availability zone from node labels.
-function nodeMeta(node: ResourceItem): string {
+// nodeMeta — pool · instance type · availability zone. The table has a Pool
+// column of its own, so it leaves the pool out.
+function nodeMeta(node: ResourceItem, withPool = true): string {
   const labels = (node.labels as Record<string, string>) ?? {}
   const instance = labels['node.kubernetes.io/instance-type'] || labels['beta.kubernetes.io/instance-type'] || ''
   const zone = labels['topology.kubernetes.io/zone'] || labels['failure-domain.beta.kubernetes.io/zone'] || ''
-  return [instance, zone].filter(Boolean).join(' · ')
+  const { pool } = nodePoolOf(node)
+  return [withPool && pool ? `pool ${pool}` : '', instance, zone].filter(Boolean).join(' · ')
 }
 
 // NodeBadges — condition chips derived from data the card already has:
@@ -322,12 +325,14 @@ function NodesTable({
 }) {
   const navigate = useNavigate()
   const anyStress = nodes.some((n) => stress[String(n.name)])
+  const anyPool = nodes.some((n) => nodePoolOf(n).pool)
   return (
     <div className="kb-panel overflow-x-auto mb-5">
       <table className="w-full text-left">
         <thead>
           <tr className="border-b border-kb-border">
             <Th>Node</Th>
+            {anyPool && <Th>Pool</Th>}
             <Th>CPU</Th>
             <Th>Memory</Th>
             <Th>Pods</Th>
@@ -350,7 +355,8 @@ function NodesTable({
             const podCount = Number(node.podCount ?? 0)
             const podCapacity = Number(node.podCapacity ?? 110)
             const unschedulable = (node as unknown as { unschedulable?: boolean }).unschedulable === true
-            const meta = nodeMeta(node)
+            const meta = nodeMeta(node, false)
+            const { pool } = nodePoolOf(node)
             const runtime = [node.kubeletVersion, node.containerRuntime].filter(Boolean).join(' · ')
             return (
               <tr key={name} onClick={() => navigate(`/nodes/_/${name}`)} className={TR}>
@@ -376,6 +382,11 @@ function NodesTable({
                   </div>
                   {meta && <div className="pl-4 text-[10px] font-mono text-kb-text-tertiary truncate">{meta}</div>}
                 </td>
+                {anyPool && (
+                  <td className={`${TD} whitespace-nowrap`} title={poolTitle(node)}>
+                    {pool ? <span className="font-mono text-kb-text-primary">{pool}</span> : <span className="text-kb-text-tertiary">—</span>}
+                  </td>
+                )}
                 <td className={TD}>
                   <UsageCell
                     percent={cpuPercent}
@@ -459,6 +470,18 @@ export function NodesPage() {
   // any node card. Keeps state from leaking into NodeCard re-renders.
   const [drainTarget, setDrainTarget] = useState<ResourceItem | null>(null)
   const [view, chooseView] = useStoredView('kb-nodes-view')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const poolParam = searchParams.get('pool') ?? ''
+  const pickPool = (key: string) =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (key) next.set('pool', key)
+        else next.delete('pool')
+        return next
+      },
+      { replace: true },
+    )
 
   if (isLoading) return <LoadingSpinner />
   if (error) return <ErrorState message={error.message} onRetry={() => refetch()} />
@@ -469,6 +492,12 @@ export function NodesPage() {
   // so the nodes that need attention are at the top and the idle
   // consolidation candidate sits at the bottom (design mockup order).
   const sorted = [...nodes].sort((a, b) => Number(b.memoryPercent ?? 0) - Number(a.memoryPercent ?? 0))
+  // With more than one pool, the list can be narrowed to one, kept in the
+  // address (?pool=) so a filtered view can be shared. A pool that is gone
+  // shows every node.
+  const pools = poolCounts(nodes)
+  const picked = pools.some((p) => p.key === poolParam) ? poolParam : ''
+  const shown = sorted.filter((n) => inPool(n, picked))
 
   // Least-loaded schedulable node, flagged as the idle observation —
   // same criterion the summary strip's Consolidation card uses. Only
@@ -501,16 +530,24 @@ export function NodesPage() {
           order. */}
       <div className="flex items-center gap-3 border-t border-kb-border pt-4 mb-3">
         <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-kb-text-tertiary">
-          All nodes
+          {picked ? `${shown.length} of ${nodes.length} nodes` : 'All nodes'}
         </span>
         <span className="text-[10px] font-mono text-kb-text-tertiary">sorted by pressure</span>
+        {pools.length > 0 && (
+          <div role="group" aria-label="Filter by node pool" className="ml-auto flex flex-wrap items-center gap-1.5">
+            <PoolChip label="All" count={nodes.length} active={!picked} onClick={() => pickPool('')} />
+            {pools.map((p) => (
+              <PoolChip key={p.key} label={p.label} count={p.count} active={picked === p.key} onClick={() => pickPool(p.key)} />
+            ))}
+          </div>
+        )}
       </div>
 
       {view === 'table' ? (
-        <NodesTable nodes={sorted} stress={stress} idleName={idleName} onDrain={setDrainTarget} />
+        <NodesTable nodes={shown} stress={stress} idleName={idleName} onDrain={setDrainTarget} />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 mb-5">
-          {sorted.map((node) => (
+          {shown.map((node) => (
             <NodeCard
               key={node.name}
               node={node}
@@ -526,6 +563,28 @@ export function NodesPage() {
         <DrainModal node={drainTarget} onClose={() => setDrainTarget(null)} />
       )}
     </div>
+  )
+}
+
+// poolTitle: the pool in words for a hover, «Pool ng-a · EKS node group».
+function poolTitle(node: ResourceItem): string | undefined {
+  const { pool, source } = nodePoolOf(node)
+  return pool ? `Pool ${pool} · ${poolKind(source)}` : undefined
+}
+
+// PoolChip: one pool of the filter, with its node count.
+function PoolChip({ label, count, active, onClick }: { label: string; count: number; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`text-[11px] font-mono px-2 py-0.5 rounded-md border transition-colors ${
+        active ? 'border-kb-accent text-kb-accent bg-kb-accent-light' : 'border-kb-border text-kb-text-secondary hover:text-kb-text-primary'
+      }`}
+    >
+      {label} <span className={active ? '' : 'text-kb-text-tertiary'}>{count}</span>
+    </button>
   )
 }
 

@@ -85,7 +85,7 @@ describe('presentTool — security findings', () => {
 
   it('right-sizing links to the Capacity screen it shares an engine with', () => {
     const p = presentTool('get_right_sizing', { namespace: 'shop' })
-    expect(p.summary).toBe('7d P95 · shop')
+    expect(p.summary).toBe('7 days · busiest pod · shop')
     expect(p.link?.href).toBe('/capacity')
   })
 

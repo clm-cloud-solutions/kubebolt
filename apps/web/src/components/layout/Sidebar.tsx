@@ -54,6 +54,7 @@ import { eePinnedNavItems } from '@/ee/registry'
 import { KobiIcon } from '@/components/kobi'
 import { useMetricsOnly } from '@/hooks/useMetricsOnly'
 import { useAdminLanding } from '@/hooks/useAdminLanding'
+import { ClusterExit, GlobalClusterList } from './SidebarClusters'
 
 interface SidebarProps {
   overview?: ClusterOverview
@@ -470,11 +471,16 @@ export function Sidebar({ overview, collapsed: collapsedProp }: SidebarProps) {
           kb-text-primary (instead of secondary) so the nav reads with
           presence; counts and section titles stay subdued as metadata. */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* The way out of the cluster, on top of its menu: «Home», then the
+            cluster's name over the menu (2.8.1). The only way back used to be
+            the small «Fleet» crumb in the topbar. */}
+        {variant === 'cluster' && <ClusterExit collapsed={collapsed} />}
+
         {/* Overview link — sólo en el menú de cluster: apunta al dashboard del
             cluster ACTIVO, así que en global era el único enlace del menú que
             cambiaba de altitud sin decirlo. */}
         {variant === 'cluster' && (
-        <div>
+        <div className="!mt-2">
           <NavLink
             to="/"
             title={collapsed ? 'Overview' : undefined}
@@ -591,6 +597,16 @@ export function Sidebar({ overview, collapsed: collapsedProp }: SidebarProps) {
           </div>
           )
         })}
+
+        {/* The way into a cluster from the global menu (2.8.1): its clusters,
+            worst first, each one click from its Overview, and Fleet for all
+            of them. Nothing in the global menu used to say how to enter one. */}
+        {variant === 'global' && (clusters?.length ?? 0) > 0 && (
+          <div>
+            {renderSectionHeader('Clusters', true)}
+            {showGroupItems('Clusters', true) && <GlobalClusterList collapsed={collapsed} />}
+          </div>
+        )}
 
         {/* Administration — admin only (or when auth disabled).
 

@@ -283,3 +283,26 @@ func TestShellQuote(t *testing.T) {
 		}
 	}
 }
+
+// A step whose owner was decided past a marker that did not hold says so
+// next to its change (finding #115).
+func TestRenderExport_OwnerNote(t *testing.T) {
+	p, err := BuildRightsizing(fixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range p.Steps {
+		if p.Steps[i].Target.Name == "api" {
+			o := *p.Steps[i].Target.Owner
+			o.Note = "an Argo CD label names the application payments, which this cluster does not have"
+			p.Steps[i].Target.Owner = &o
+		}
+	}
+	r, err := RenderExport(ExportInput{Plan: p, Format: ExportCommands, At: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "# Note: an Argo CD label names the application payments, which this cluster does not have.") {
+		t.Fatalf("export lacks the owner note:\n%s", r.Text)
+	}
+}

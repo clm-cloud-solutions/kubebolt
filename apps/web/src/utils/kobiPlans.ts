@@ -10,10 +10,12 @@ import type {
   PlanContainerResources,
   PlanLink,
   PlanNodeBlock,
+  PlanObserved,
   PlanPoolBefore,
   PlanRemoveNodes,
   PlanExclusion,
   PlanOwner,
+  PlanPoolShortfall,
   PlanRisk,
   PlanSavings,
   PlanSetResources,
@@ -56,6 +58,7 @@ const RISK_REASON: Record<string, string> = {
   admission_webhook: 'serves an admission webhook that fails closed',
   qos_change: 'the pod stops being Guaranteed',
   lowers_memory_request: 'less memory reserved',
+  raises_request: 'reserves more: new pods may wait for room',
   daemonset: 'a DaemonSet: every node restarts',
   statefulset: 'a StatefulSet: pods restart in order',
   low_confidence: 'under two days of history',
@@ -134,11 +137,25 @@ export function formatCpuMilli(m: number): string {
   return `${Math.round(m)}m`
 }
 
-// formatMemBytes writes bytes in binary units.
+// formatMemBytes writes bytes in binary units, the way a request is written
+// (Mi, Gi: the same units as the step's values and the Capacity screen); from
+// a Gi up, to two decimals, never a four-digit Mi.
 export function formatMemBytes(b: number): string {
   const mi = b / (1024 * 1024)
-  if (mi >= 1024) return `${(mi / 1024).toFixed(2).replace(/\.?0+$/, '')} GiB`
-  return `${Math.round(mi)} MiB`
+  if (mi >= 1024) return `${(mi / 1024).toFixed(2).replace(/\.?0+$/, '')} Gi`
+  return `${Math.round(mi)} Mi`
+}
+
+// shortfallWords: what a pool lacks to lose its largest node (P35), rounded
+// up like the server's words: what is missing is never said smaller.
+export function shortfallWords(sf: PlanPoolShortfall): string {
+  const up2 = (v: number) => (Math.ceil(v * 100 - 1e-9) / 100).toFixed(2).replace(/\.?0+$/, '')
+  const parts: string[] = []
+  const cpu = sf.cpuMilli ?? 0
+  if (cpu > 0) parts.push(`${cpu >= 1000 ? `${up2(cpu / 1000)} cores` : `${Math.ceil(cpu)}m`} of CPU`)
+  const mi = (sf.memBytes ?? 0) / (1024 * 1024)
+  if (mi > 0) parts.push(`${mi >= 1024 ? `${up2(mi / 1024)} Gi` : `${Math.ceil(mi)} Mi`} of memory`)
+  return `If its largest node failed, its pods would need ${parts.join(' and ')} more than the other ${sf.nodes - 1} can allocate, and some would wait for room.`
 }
 
 // formatPlanMoney writes the plan's amount as it is stored, in its currency.
@@ -160,15 +177,40 @@ export function signedPlanMoney(change: number, currency: string): string {
   return change < 0 ? `${MINUS}${text}` : `+\u2060${text}`
 }
 
-// freedUnits names only what is freed: «330m CPU», «120 MiB memory», both, or
+// freedUnits names only what is freed: «330m CPU», «120 Mi memory», both, or
 // null when nothing is (a raised limit).
+// addedWords says what raising requests under their usage reserves (P33,
+// finding #115): money at list prices when priced, the units otherwise.
+export function addedWords(s?: PlanSavings | null): string | null {
+  if (!s) return null
+  const units = freedParts(s).join(' · ')
+  if (!units) return null
+  return s.money ? `adds ${formatPlanMoney(s.money.monthly, s.money.currency)}/month (${units})` : `adds ${units}`
+}
+
+// reservesMore: the plan raises requests by more than it lowers them (finding
+// #115) — by the list price when both sides have one, else in both units. A
+// right-sizing plan may: it fits requests to usage, both ways.
+export function reservesMore(impact: { estimated: PlanSavings; adds?: PlanSavings | null }): boolean {
+  const a = impact.adds
+  if (!a) return false
+  const e = impact.estimated
+  if (a.money && e.money) return a.money.monthly > e.money.monthly
+  return a.cpuMilli >= e.cpuMilli && a.memBytes >= e.memBytes && (a.cpuMilli > e.cpuMilli || a.memBytes > e.memBytes)
+}
+
+// raises: the plan raises any request at all.
+export function raises(impact: { adds?: PlanSavings | null }): boolean {
+  return !!impact.adds && (impact.adds.cpuMilli > 0 || impact.adds.memBytes > 0)
+}
+
 export function freedUnits(s: PlanSavings): string | null {
   const parts = freedParts(s)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
 // freedParts is the same, one unit per entry: a narrow cell breaks between
-// them, never inside «100 MiB».
+// them, never inside «100 Mi».
 export function freedParts(s: PlanSavings): string[] {
   const parts: string[] = []
   if (s.cpuMilli > 0) parts.push(`${formatCpuMilli(s.cpuMilli)} CPU`)
@@ -176,11 +218,15 @@ export function freedParts(s: PlanSavings): string[] {
   return parts
 }
 
-// historyWords: «P95 of the last 7 days», and how much of it the data covers
-// when the cluster is younger (a fact, never a warning).
-export function historyWords(plan: Pick<KobiPlanView, 'engine'>): string {
+// historyWords: «CPU P95 and memory peak of the last 7 days» for a right-sizing
+// plan (finding #115: memory is sized from the peak), «P95 of the last 7 days»
+// for the other engines and for a right-sizing plan made before, whose steps
+// carry no per-container evidence; and how much of it the data covers when the
+// cluster is younger (a fact, never a warning).
+export function historyWords(plan: Pick<KobiPlanView, 'engine'> & Partial<Pick<KobiPlanView, 'steps'>>): string {
   const days = plan.engine.windowDays
-  const base = 'P95 of the last 7 days'
+  const before115 = !!plan.steps?.length && plan.steps.every((s) => !s.evidence?.containers?.length)
+  const base = plan.engine.name === 'rightsizing' && !before115 ? 'CPU P95 and memory peak of the last 7 days' : 'P95 of the last 7 days'
   if (days === undefined || days >= 7) return base
   return `${base} (${days.toLocaleString(undefined, { maximumFractionDigits: 1 })} days of data)`
 }
@@ -271,7 +317,17 @@ export function editableValues(step: Pick<PlanStep, 'params' | 'engineParams' | 
   const engine = new Map((step.engineParams?.containers ?? []).map((c) => [`${c.container}|${!!c.initContainer}`, c]))
   const before = new Map((step.before?.containers ?? []).map((c) => [`${c.container}|${!!c.initContainer}`, c]))
   const pods = step.evidence?.pods ?? 0
-  const floor = (res: 'cpu' | 'memory'): string | undefined => {
+  const measured = new Map((step.evidence?.containers ?? []).map((c) => [c.name, c]))
+  // What the engine measured per pod for the container: the CPU P95, the
+  // memory peak (finding #115). A plan from before kept the workload's total
+  // P95, divided by its pods.
+  const floor = (container: string, res: 'cpu' | 'memory'): string | undefined => {
+    const c = measured.get(container)
+    if (c) {
+      const v = res === 'cpu' ? c.cpu?.p95 : c.mem?.peak || c.mem?.p95
+      if (!v) return undefined
+      return res === 'cpu' ? `${Math.ceil(v)}m` : `${Math.ceil(v / (1024 * 1024))}Mi`
+    }
     const p95 = res === 'cpu' ? step.evidence?.cpu?.p95 : step.evidence?.mem?.p95
     if (!p95 || pods < 1) return undefined
     return res === 'cpu' ? `${Math.ceil(p95 / pods)}m` : `${Math.ceil(p95 / pods / (1024 * 1024))}Mi`
@@ -292,7 +348,7 @@ export function editableValues(step: Pick<PlanStep, 'params' | 'engineParams' | 
           res,
           value,
           engine: eng?.[field]?.[res],
-          floor: floor(res),
+          floor: floor(c.container, res),
           today: was?.[field]?.[res],
         })
       }
@@ -434,7 +490,12 @@ export interface ObservedImpactCard {
   description: string
   caption: string
   highlight?: string
+  // estimatedText / measuredText: the figures to show when they are not one
+  // number (a plan that frees and adds: «−150m · +680m»).
   compare?: { dim: 'cpu' | 'mem'; estimated: number; measured: number }
+  // bars: a plan that raises requests (finding #115), one bar per resource
+  // and direction, measured against what was estimated for it (share, 0–100).
+  bars?: { label: string; share: number; display: string; tone: 'freed' | 'added' }[]
   bills?: { before: number; after: number; currency: string }
   progress?: { day: number; of: number }
 }
@@ -450,12 +511,27 @@ export interface ObservedImpactCard {
 // the plan freed rides in the caption. Without the bill, the freed capacity
 // is the figure and its list price is what now sits idle.
 export function observedImpact(
-  plan: Pick<KobiPlanView, 'impact' | 'steps' | 'baseline' | 'exportedAt'>,
+  plan: Pick<KobiPlanView, 'impact' | 'steps' | 'baseline' | 'exportedAt'> & Partial<Pick<KobiPlanView, 'kind'>>,
   now = Date.now(),
 ): ObservedImpactCard {
   const o = plan.impact.observed
   if (o) {
     const freed = freedUnits({ cpuMilli: o.cpuMilliFreed, memBytes: o.memBytesFreed, money: null })
+    const added = freedUnits({ cpuMilli: o.cpuMilliAdded ?? 0, memBytes: o.memBytesAdded ?? 0, money: null })
+    // A plan that raises requests (finding #115) is measured both ways and
+    // never read as a saving that has not come yet.
+    const raised = raises(plan.impact) || !!added
+    // A right-sizing plan changes requests; the bill moves only when nodes
+    // come or go, for whatever reason (P37). Its figure is what the plan
+    // changed, and the bill rides in the caption as context: rate against
+    // rate with the nodes on each side.
+    if (plan.kind === 'rightsizing') {
+      const card = raised
+        ? observedBothWays(plan.impact, o, measuredWords(o.windowDays), podsOf(plan.steps.filter(isDone)))
+        : observedFreed(plan.impact.estimated, o, measuredWords(o.windowDays))
+      const context = billContext(o)
+      return context ? { ...card, caption: `${card.caption} · ${context}` } : card
+    }
     const bill = o.clusterCost
     if (bill) {
       const change = Math.round((bill.after - bill.before) * 100) / 100
@@ -464,49 +540,172 @@ export function observedImpact(
         value: signedPlanMoney(change, bill.currency),
         unit: '/ month',
         bills: { before: bill.before, after: bill.after, currency: bill.currency },
-        description: change < 0 ? `on the ${what}, every change on it counted` : `on the ${what}: no saving yet`,
+        description: change < 0 || raised ? `on the ${what}, every change on it counted` : `on the ${what}: no saving yet`,
         caption: [
           `${formatPlanMoney(bill.before, bill.currency)} → ${formatPlanMoney(bill.after, bill.currency)}`,
           freed && `${freed} freed`,
+          added && `${added} added`,
           measuredWords(o.windowDays),
         ]
           .filter(Boolean)
           .join(' · '),
       }
     }
-    // Without the bill, the figure is how much of the estimate was measured:
-    // the «capacity it frees» card already says the estimate, and the same
-    // number twice read as two copies of one card. What was freed rides in
-    // the sentence, its second unit set apart.
-    const fig = freedFigure(o.cpuMilliFreed, o.memBytesFreed)
-    const est = plan.impact.estimated
-    const dim: 'cpu' | 'mem' = est.cpuMilli > 0 || (est.memBytes <= 0 && o.cpuMilliFreed > 0) ? 'cpu' : 'mem'
-    const estimated = dim === 'cpu' ? est.cpuMilli : est.memBytes
-    const measured = dim === 'cpu' ? o.cpuMilliFreed : o.memBytesFreed
-    const share = estimated > 0 ? Math.round((measured / estimated) * 100) : null
-    const head = share !== null ? { value: `${share}%`, unit: 'of the estimate' } : { value: fig.value, unit: fig.unit }
-    const said = fig.unit ? `measured: ${fig.value} ${fig.unit} freed${fig.plus ? `, plus ${fig.plus}` : ''}` : 'measured: nothing freed'
-    const compare = estimated > 0 ? { dim, estimated, measured } : undefined
-    if (o.allocatedCost) {
-      const idle = Math.round((o.allocatedCost.before - o.allocatedCost.after) * 100) / 100
-      return {
-        ...head,
-        description: `${said}, idle while the nodes stay`,
-        highlight: fig.plus,
-        compare,
-        caption: [measuredWords(o.windowDays), `${formatPlanMoney(idle, o.allocatedCost.currency)}/month at list prices`].join(' · '),
-      }
-    }
-    return { ...head, description: said, highlight: fig.plus, compare, caption: `${measuredWords(o.windowDays)} · no OpenCost prices` }
+    if (raised) return observedBothWays(plan.impact, o, measuredWords(o.windowDays), podsOf(plan.steps.filter(isDone)))
+    return observedFreed(plan.impact.estimated, o, measuredWords(o.windowDays))
   }
+  // The plan's impact is measured as a whole once it is done (P20); until
+  // then the steps already measured say what they measured so far, and how
+  // many of the plan's steps that is.
+  const measured = plan.steps.filter((s) => isDone(s) && s.impact.observed)
+  if (measured.length > 0) return partialImpact(plan, measured)
   const applied = plan.steps
-    .filter((s) => (s.status === 'applied' || s.status === 'verified') && s.appliedAt)
+    .filter((s) => isDone(s) && s.appliedAt)
     .map((s) => new Date(s.appliedAt as string).getTime())
   if (applied.length > 0) {
     const day = Math.min(7, Math.floor((now - Math.min(...applied)) / 86_400_000) + 1)
     return { value: '—', description: 'observed impact', caption: `measuring · day ${day} of 7`, progress: { day, of: 7 } }
   }
   return { value: '—', description: 'observed impact', caption: baselineWords(plan) }
+}
+
+const isDone = (s: Pick<PlanStep, 'status'>) => s.status === 'applied' || s.status === 'verified'
+
+// billContext: the cluster's bill beside a right-sizing plan's impact. The
+// run-rate with its nodes when the baseline has it (P37); a plan exported
+// before has only the 7-day average against the window after, said as such.
+function billContext(o: PlanObserved): string | null {
+  const r = o.clusterRate
+  if (r) {
+    const nodes =
+      r.nodesBefore && r.nodesAfter
+        ? r.nodesBefore === r.nodesAfter
+          ? ` · ${r.nodesAfter} nodes`
+          : ` · ${r.nodesBefore} → ${r.nodesAfter} nodes`
+        : ''
+    return `cluster bill at its rate ${formatPlanMoney(r.before, r.currency)} → ${formatPlanMoney(r.after, r.currency)}/month${nodes}`
+  }
+  const b = o.clusterCost
+  return b ? `cluster bill ${formatPlanMoney(b.before, b.currency)} → ${formatPlanMoney(b.after, b.currency)}/month, every change counted` : null
+}
+
+// podsOf: the pods the steps' values apply to, added up.
+function podsOf(steps: Pick<PlanStep, 'evidence'>[]): number {
+  return steps.reduce((n, s) => n + Math.max(1, s.evidence?.pods ?? 1), 0)
+}
+
+// observedFreed is the «observed impact» card, without the bill, of a plan
+// that only lowers requests. The figure is how much of the estimate was
+// measured: the «capacity it frees» card already says the estimate, and the
+// same number twice read as two copies of one card. What was freed rides in
+// the sentence, its second unit set apart. lead opens the caption.
+function observedFreed(est: PlanSavings, o: PlanObserved, lead: string, soFar = false): ObservedImpactCard {
+  const fig = freedFigure(o.cpuMilliFreed, o.memBytesFreed)
+  const dim: 'cpu' | 'mem' = est.cpuMilli > 0 || (est.memBytes <= 0 && o.cpuMilliFreed > 0) ? 'cpu' : 'mem'
+  const estimated = dim === 'cpu' ? est.cpuMilli : est.memBytes
+  const measured = dim === 'cpu' ? o.cpuMilliFreed : o.memBytesFreed
+  const share = estimated > 0 ? Math.round((measured / estimated) * 100) : null
+  const head = share !== null ? { value: `${share}%`, unit: soFar ? 'of the estimate, so far' : 'of the estimate' } : { value: fig.value, unit: fig.unit }
+  const verb = soFar ? 'measured so far' : 'measured'
+  const said = fig.unit ? `${verb}: ${fig.value} ${fig.unit} freed${fig.plus ? `, plus ${fig.plus}` : ''}` : `${verb}: nothing freed`
+  const compare = estimated > 0 ? { dim, estimated, measured } : undefined
+  if (o.allocatedCost) {
+    const idle = Math.round((o.allocatedCost.before - o.allocatedCost.after) * 100) / 100
+    return {
+      ...head,
+      description: `${said}, idle while the nodes stay`,
+      highlight: fig.plus,
+      compare,
+      caption: [lead, `${formatPlanMoney(idle, o.allocatedCost.currency)}/month at list prices`].filter(Boolean).join(' · '),
+    }
+  }
+  return { ...head, description: said, highlight: fig.plus, compare, caption: [lead, 'no OpenCost prices'].filter(Boolean).join(' · ') }
+}
+
+// observedBothWays is the «observed impact» card, without the bill, of a plan
+// that raises requests (finding #115). Its figures add up over the pods, where
+// a step's values are per pod: the sentence says over how many. One bar per
+// resource and direction (CPU added, memory added, CPU freed…), each against
+// what was estimated for it, so the resource that moved most is not hidden
+// behind the other. The share is their average. Before the plan is done the
+// steps measured so far are set against the whole plan's estimate: the share
+// is how much of the plan has happened, partial, and says so. What OpenCost
+// allocates is said before → after: a raise is no idle capacity.
+function observedBothWays(
+  impact: { estimated: PlanSavings; adds?: PlanSavings | null },
+  o: PlanObserved,
+  lead: string,
+  pods: number,
+  soFar = false,
+): ObservedImpactCard {
+  const est = impact.estimated
+  const adds = impact.adds
+  const parts = [
+    { label: 'CPU added', tone: 'added' as const, est: adds?.cpuMilli ?? 0, meas: o.cpuMilliAdded ?? 0, fmt: formatCpuMilli },
+    { label: 'memory added', tone: 'added' as const, est: adds?.memBytes ?? 0, meas: o.memBytesAdded ?? 0, fmt: formatMemBytes },
+    { label: 'CPU freed', tone: 'freed' as const, est: est.cpuMilli, meas: o.cpuMilliFreed, fmt: formatCpuMilli },
+    { label: 'memory freed', tone: 'freed' as const, est: est.memBytes, meas: o.memBytesFreed, fmt: formatMemBytes },
+  ].filter((p) => p.est > 0 || p.meas > 0)
+  const signed = (p: (typeof parts)[number], v: number) => `${p.tone === 'added' ? '+\u2060' : MINUS}${p.fmt(v)}`
+  const estimated = parts.filter((p) => p.est > 0)
+  const share = estimated.length > 0 ? Math.round((estimated.reduce((n, p) => n + p.meas / p.est, 0) / estimated.length) * 100) : null
+  const words = (tone: 'added' | 'freed') =>
+    parts
+      .filter((p) => p.tone === tone && p.meas > 0)
+      .map((p) => `${signed(p, p.meas)} ${p.label.split(' ')[0]}`)
+      .join(' · ')
+  const said = [words('added') && `${words('added')} added`, words('freed') && `${words('freed')} freed`].filter(Boolean).join(', ')
+  const over = pods > 1 ? `, over ${pods} pods` : ''
+  const head = soFar ? 'measured so far' : 'measured'
+  const cost = o.allocatedCost
+  return {
+    ...(share !== null ? { value: `${share}%`, unit: soFar ? 'of the estimate, so far' : 'of the estimate' } : { value: '—' }),
+    description: said ? `${head}: ${said}${over}` : `${head}: no request changed`,
+    bars: parts.map((p) => ({
+      label: p.label,
+      share: p.est > 0 ? Math.min(100, (p.meas / p.est) * 100) : 100,
+      display: p.est > 0 && p.meas !== p.est ? `${p.meas > 0 ? signed(p, p.meas) : p.fmt(0)} of ${p.fmt(p.est)}` : signed(p, p.meas),
+      tone: p.tone,
+    })),
+    caption: [
+      lead,
+      cost
+        ? `allocated ${formatPlanMoney(cost.before, cost.currency)} → ${formatPlanMoney(cost.after, cost.currency)}/month at list prices`
+        : 'no OpenCost prices',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  }
+}
+
+// partialImpact: the steps measured so far, before the plan is done, against
+// the whole plan's estimate: the share is how much of the plan's change has
+// happened, marked as so far (the steps card beside it counts the steps).
+function partialImpact(plan: Pick<KobiPlanView, 'steps' | 'impact'>, measured: PlanStep[]): ObservedImpactCard {
+  const obs = (s: PlanStep) => s.impact.observed as PlanObserved
+  const sum = (f: (s: PlanStep) => number) => measured.reduce((n, s) => n + f(s), 0)
+  const costs = measured.map((s) => obs(s).allocatedCost)
+  const currency = costs[0]?.currency
+  const priced = !!currency && costs.every((c) => c && c.currency === currency)
+  const o: PlanObserved = {
+    measuredAt: '',
+    windowDays: Math.max(...measured.map((s) => obs(s).windowDays)),
+    cpuMilliFreed: sum((s) => obs(s).cpuMilliFreed),
+    memBytesFreed: sum((s) => obs(s).memBytesFreed),
+    cpuMilliAdded: sum((s) => obs(s).cpuMilliAdded ?? 0),
+    memBytesAdded: sum((s) => obs(s).memBytesAdded ?? 0),
+    allocatedCost:
+      priced && currency
+        ? {
+            before: Math.round(sum((s) => obs(s).allocatedCost?.before ?? 0) * 100) / 100,
+            after: Math.round(sum((s) => obs(s).allocatedCost?.after ?? 0) * 100) / 100,
+            currency,
+          }
+        : undefined,
+  }
+  const added = (o.cpuMilliAdded ?? 0) + (o.memBytesAdded ?? 0) > 0
+  if (raises(plan.impact) || added) return observedBothWays(plan.impact, o, '', podsOf(measured), true)
+  return observedFreed(plan.impact.estimated, o, '', true)
 }
 
 // freedFigure splits what was freed into a card's figure and unit, and the

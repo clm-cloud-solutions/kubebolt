@@ -161,7 +161,7 @@ export interface PanelInquiryTriggerPayload {
   type: 'panel_inquiry'
   panel: PanelInquiryKind
   // Optional human-readable range / window label. Top Consumers
-  // doesn't have one; Right-sizing carries "P95 over 7d"; Recent
+  // doesn't have one; Right-sizing carries "7 days, busiest pod"; Recent
   // Deploys carries the active range like "15m" or "1h".
   rangeLabel?: string
   // Each row is a free-form blob — keys are preserved verbatim in

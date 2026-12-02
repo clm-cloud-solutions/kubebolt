@@ -113,7 +113,7 @@ type renderer struct {
 	groups map[string]*releaseGroup
 	order  []string
 	// counts for the notes
-	unknown, helmUnplaced, gitopsSteps, poolSteps int
+	unknown, helmUnplaced, helmDrift, gitopsSteps, poolSteps int
 }
 
 // releaseGroup is every step of one Helm release: one values file.
@@ -194,6 +194,18 @@ func (r *renderer) plan() {
 		}
 	}
 
+	if len(p.Excluded) > 0 {
+		r.line("")
+		r.line("# Left out (%d), each with its reason:", len(p.Excluded))
+		for _, x := range p.Excluded {
+			line := fmt.Sprintf("#   %s — %s", exclusionTarget(x.Target), exclusionWords(x.Reason))
+			if x.Detail != "" {
+				line += ": " + x.Detail
+			}
+			r.line("%s", line)
+		}
+	}
+
 	if r.unknown > 0 {
 		r.notes = append(r.notes, fmt.Sprintf("%s no identified owner: before applying, check that nothing reverts %s (Helm, Argo CD, Flux or another controller).",
 			countWords(r.unknown, "step has", "steps have"), pick(r.unknown, "it", "them")))
@@ -201,6 +213,10 @@ func (r *renderer) plan() {
 	if r.helmUnplaced > 0 {
 		r.notes = append(r.notes, fmt.Sprintf("%s could not be placed in the release's values: the text says the change, and you place it.",
 			countWords(r.helmUnplaced, "Helm change", "Helm changes")))
+	}
+	if r.helmDrift > 0 {
+		r.notes = append(r.notes, fmt.Sprintf("%s changed outside Helm: the step's value goes in the release's values as usual, and the text says what the cluster runs and what the values said.",
+			countWords(r.helmDrift, "workload was", "workloads were")))
 	}
 	if len(r.groups) > 0 {
 		r.notes = append(r.notes, "Helm changes go in the release's values: set CHART_… to the chart each release was installed from. The preview needs the helm-diff plugin.")
@@ -214,6 +230,14 @@ func (r *renderer) plan() {
 	}
 }
 
+// ownerNote says how the step's owner was decided when a marker did not
+// hold (finding #115).
+func (r *renderer) ownerNote(s Step) {
+	if o := s.Target.Owner; o != nil && o.Note != "" {
+		r.line("# Note: %s.", o.Note)
+	}
+}
+
 // cluster renders a step applied against the cluster.
 func (r *renderer) cluster(s Step) {
 	changes, err := stepChanges(s)
@@ -222,6 +246,7 @@ func (r *renderer) cluster(s Step) {
 		r.unknown++
 	}
 	r.line("# %s", stepTitle(s))
+	r.ownerNote(s)
 	if unknownOwner {
 		r.line("# Nobody was identified as its owner: check that nothing reverts it (Helm, Argo CD, Flux or another controller).")
 	}
@@ -263,6 +288,7 @@ func (r *renderer) release(g *releaseGroup) {
 	var unplaced []string
 	for _, s := range g.steps {
 		r.line("# %s", stepTitle(s))
+		r.ownerNote(s)
 		changes, err := stepChanges(s)
 		if err != nil {
 			r.line("#   %v", err)
@@ -277,11 +303,25 @@ func (r *renderer) release(g *releaseGroup) {
 			if ok {
 				r.line("#   %s  (values: %s)", changeWords(c), strings.Join(path, "."))
 				mergePatch(patch, ValuesPatch(path, c.change))
-			} else {
-				r.line("#   %s", changeWords(c))
-				unplaced = append(unplaced, fmt.Sprintf("%s, %s", s.Target.Name, changeWords(c)))
-				r.helmUnplaced++
+				continue
 			}
+			// No block holds what the workload runs: it was changed outside
+			// Helm. The block that names it is where the release keeps it: the
+			// step's value goes there like any other, and the text says what
+			// differs. Even when the values already hold that value, the patch
+			// says it: the export shows what the plan proposes.
+			if rv != nil {
+				if dpath, set, found := FindDriftedPath(rv.Values, s.Target.Name, c.change.Container); found {
+					r.helmDrift++
+					r.line("#   %s  (values: %s)", changeWords(c), strings.Join(dpath, "."))
+					r.line("#     Changed outside Helm: %s.", driftWords(c, set))
+					mergePatch(patch, ValuesPatch(dpath, c.change))
+					continue
+				}
+			}
+			r.line("#   %s", changeWords(c))
+			unplaced = append(unplaced, fmt.Sprintf("%s, %s", s.Target.Name, changeWords(c)))
+			r.helmUnplaced++
 		}
 	}
 	file := fmt.Sprintf("%s-values-patch.yaml", g.name)
@@ -326,6 +366,7 @@ func (r *renderer) gitops(s Step) {
 	r.gitopsSteps++
 	who := ownerName(s.Target.Owner)
 	r.line("# %s — %s", stepTitle(s), who)
+	r.ownerNote(s)
 	r.line("# Make this change in the repository: %s puts back anything changed in the cluster.", who)
 	changes, err := stepChanges(s)
 	if err != nil {
@@ -569,4 +610,66 @@ func pick(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// The four values a step can change, in the order a change is said.
+var changeDims = []struct {
+	words string
+	get   func(ContainerResources) *string
+}{
+	{"cpu request", func(c ContainerResources) *string { return c.Requests.cpu() }},
+	{"memory request", func(c ContainerResources) *string { return c.Requests.memory() }},
+	{"cpu limit", func(c ContainerResources) *string { return c.Limits.cpu() }},
+	{"memory limit", func(c ContainerResources) *string { return c.Limits.memory() }},
+}
+
+// driftWords: «cpu request 160m in the cluster, 100m in the values», for
+// each value the step changes.
+func driftWords(c containerChange, set ContainerResources) string {
+	var parts []string
+	for _, d := range changeDims {
+		if d.get(c.change) == nil {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %s in the cluster, %s in the values", d.words, quantityOrUnset(d.get(c.before)), quantityOrUnset(d.get(set))))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func quantityOrUnset(q *string) string {
+	if q == nil {
+		return "unset"
+	}
+	return *q
+}
+
+// exclusionTarget names what a plan left out: namespace/name, or the name.
+func exclusionTarget(t Target) string {
+	if t.Namespace != "" {
+		return t.Namespace + "/" + t.Name
+	}
+	return t.Name
+}
+
+// exclusionWords says a reason the way the plan's view does.
+func exclusionWords(r ExclusionReason) string {
+	if w, ok := exclusionReasonWords[r]; ok {
+		return w
+	}
+	return strings.ReplaceAll(string(r), "_", " ")
+}
+
+var exclusionReasonWords = map[ExclusionReason]string{
+	ReasonProviderManaged: "managed by the provider",
+	ReasonOperatorManaged: "managed by an operator",
+	ReasonHPATarget:       "scaled by an HPA",
+	ReasonMultiContainer:  "several containers",
+	ReasonPodsVaried:      "pod count changed",
+	ReasonNoEngineValue:   "nothing to resize",
+	ReasonGitOpsUnknown:   "GitOps, source unknown",
+	ReasonOwnerUnknown:    "owner unknown",
+	ReasonInLivePlan:      "in another live plan",
+	ReasonPoolMinNodes:    "at its fewest nodes",
+	ReasonPoolHeadroom:    "no room to spare",
+	ReasonPoolBlocked:     "a pod that cannot move",
 }
