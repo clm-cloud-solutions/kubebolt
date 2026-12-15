@@ -9,6 +9,38 @@ each tag.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A node whose agent started before it could reach the apiserver no longer
+  becomes a second cluster.** Each agent pod reads the `kube-system` namespace
+  UID at startup to learn its cluster. Until now it tried for 30 seconds, then
+  reported `cluster_id="local"` until the pod restarted. The backend
+  registered that as a cluster of its own, under the real cluster's name, and
+  the node's data landed there. It happened on a node added to a running
+  cluster, whose network came up seconds after the agent gave up.
+  Now the agent keeps trying for 5 minutes, backing off up to 15 s and logging
+  why it waits (at most once every 30 s), and never connects without its
+  cluster.
+
+### Changed
+
+- **The agent exits when it cannot learn its cluster.** Past those 5 minutes it
+  exits with an error that names the remedy, and the kubelet restarts the pod:
+  the trouble shows in the pod's restart count (and as CrashLoopBackOff while
+  the kubelet waits between repeated restarts) instead of as a phantom
+  cluster. A
+  refused read (403) is named as a missing `get namespaces` permission; the
+  chart grants it unless `rbac.create=false`. To skip the lookup, set
+  `cluster.id` to the UID of `kube-system`
+  (`kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`).
+- The backend, from the KubeBolt release that ships this fix, refuses an agent that reports
+  `cluster_id="local"` or no cluster at all. An older agent that already fell
+  back keeps reconnecting and logs `cluster identity unknown` until its pod
+  restarts. Outside a cluster (a binary run by hand) the agent still reports
+  `"local"`: set `KUBEBOLT_AGENT_CLUSTER_ID`.
+
 ## [1.4.11] — 2026-11-25
 
 The scrape sidecar moves to vmagent v1.157.0. The agent itself is unchanged
