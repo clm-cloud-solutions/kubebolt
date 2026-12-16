@@ -411,20 +411,28 @@ func startBufconnServer(t *testing.T, cfg AuthConfig) (func(ctx context.Context)
 	return dial, stop
 }
 
+// testClusterHint is the cluster the helper's agent names, as every agent
+// does: the server refuses one that names none (agentClusterUnknown). It is
+// the cluster of the scoped identities these tests use.
+const testClusterHint = "c1"
+
 // helloAndWait dials the AgentChannel, sends Hello, and waits for the
 // first BackendMessage. Returns Welcome on success, or the auth error
 // when the interceptor rejects the stream (which surfaces on the first
 // Recv, not the Send — gRPC streams open optimistically).
 func helloAndWait(ctx context.Context, conn *grpc.ClientConn, nodeName string) (*agentv2.Welcome, error) {
+	return helloWith(ctx, conn, &agentv2.Hello{NodeName: nodeName, AgentVersion: "test", ClusterHint: testClusterHint})
+}
+
+// helloWith is helloAndWait with the Hello the caller builds.
+func helloWith(ctx context.Context, conn *grpc.ClientConn, hello *agentv2.Hello) (*agentv2.Welcome, error) {
 	client := agentv2.NewAgentChannelClient(conn)
 	stream, err := client.Channel(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if err := stream.Send(&agentv2.AgentMessage{
-		Kind: &agentv2.AgentMessage_Hello{
-			Hello: &agentv2.Hello{NodeName: nodeName, AgentVersion: "test"},
-		},
+		Kind: &agentv2.AgentMessage_Hello{Hello: hello},
 	}); err != nil {
 		// Send may succeed before the server's auth rejection lands; if it
 		// errors immediately though, propagate.
