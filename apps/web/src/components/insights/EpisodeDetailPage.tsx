@@ -7,6 +7,7 @@ import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
 import { ErrorState } from '@/components/shared/ErrorState'
 import { statusBadge, sevChip, episodeDuration } from './EpisodeHistory'
 import { useSwitchCluster } from '@/hooks/useSwitchCluster'
+import { resolutionLabel } from '@/utils/episodeResolution'
 
 // EpisodeDetailPage — one episode's whole story (Fase 2, PR 2.3): the
 // append-only transition timeline plus the deterministic side cards —
@@ -186,7 +187,13 @@ export function EpisodeDetailPage() {
                 <div className="text-[10px] font-mono text-kb-text-tertiary">{new Date(t.at).toLocaleString()}</div>
                 <div className="text-[13px] text-kb-text-primary">
                   <span className="font-mono font-medium">{t.from ? `${t.from} → ${t.to}` : t.to}</span>
-                  {t.reason && <span className="text-kb-text-secondary"> — {t.reason}</span>}
+                  {t.reason && (
+                    <span className="text-kb-text-secondary">
+                      {' — '}
+                      {/* A resolving transition's reason is the resolution kind. */}
+                      {t.to === 'resolved' ? resolutionLabel(t.reason) : t.reason}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] font-mono text-kb-text-tertiary">actor: {t.actor}</div>
               </div>
@@ -289,7 +296,7 @@ export function EpisodeDetailPage() {
                       />
                       <span className="flex-1">{new Date(r.firstSeen).toLocaleDateString()} · {episodeDuration(r)}</span>
                       <span className={current ? 'text-kb-accent font-semibold' : 'text-kb-text-tertiary'}>
-                        {current ? 'this one' : r.resolutionKind || r.status}
+                        {current ? 'this one' : resolutionLabel(r.resolutionKind) || r.status}
                       </span>
                     </Link>
                   )
