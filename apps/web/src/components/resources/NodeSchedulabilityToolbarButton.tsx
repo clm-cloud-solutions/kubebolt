@@ -139,7 +139,7 @@ export function NodeSchedulabilityToolbarButton({ node, canEdit }: Props) {
                     onClick={confirm}
                     className={`px-2.5 py-1 text-[11px] rounded border inline-flex items-center gap-1 font-medium hover:opacity-90 ${
                       target
-                        ? 'bg-status-warn text-kb-bg border-status-warn'
+                        ? 'bg-status-warn text-status-warn-ink border-status-warn'
                         : 'bg-status-ok text-kb-bg border-status-ok'
                     }`}
                   >

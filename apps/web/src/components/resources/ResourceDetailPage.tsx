@@ -1784,7 +1784,7 @@ function EvictPodModal({ namespace, name, onClose, onEvicted }: {
             <button
               onClick={handleEvict}
               disabled={evicting}
-              className="px-4 py-2 text-xs font-medium bg-status-warn text-white rounded-lg hover:bg-status-warn/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-4 py-2 text-xs font-medium bg-status-warn text-status-warn-ink rounded-lg hover:bg-status-warn/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {evicting ? 'Evicting...' : 'Evict'}
             </button>
