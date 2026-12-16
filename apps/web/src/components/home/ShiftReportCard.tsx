@@ -5,6 +5,7 @@ import { BellOff, RotateCw, X } from 'lucide-react'
 import { api, type InsightEpisode, type OperationalBurst, type ShiftReport } from '@/services/api'
 import { LABELS as CAPABILITY_LABELS } from '@/ee/CapabilitiesSection'
 import { clockOrDate } from '@/utils/localTime'
+import { resolutionLabel } from '@/utils/episodeResolution'
 import { ClusterLink } from '@/components/shared/ClusterLink'
 
 // «While you were away» — Fase 3's shift report, restyled to the Home design
@@ -385,7 +386,7 @@ function EpisodeRow({ e, showCluster }: { e: InsightEpisode; showCluster: boolea
           className="shrink-0 text-[11px] font-mono hover:opacity-80"
           style={{ color }}
         >
-          {resolved ? e.resolutionKind || 'resolved' : e.status}
+          {resolved ? resolutionLabel(e.resolutionKind) || 'resolved' : e.status}
         </ClusterLink>
       )}
     </div>

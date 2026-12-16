@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api, ApiError, type InsightEpisode } from '@/services/api'
 import { burstsBackHref } from './BurstHistory'
+import { resolutionLabel } from '@/utils/episodeResolution'
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { History, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -58,7 +59,7 @@ export function statusBadge(ep: InsightEpisode) {
     case 'resolved':
       return (
         <span className="px-2 py-0.5 rounded-full bg-status-ok-dim text-status-ok text-[10px] font-mono font-semibold">
-          ✓ RESOLVED{ep.resolutionKind ? ` · ${ep.resolutionKind.toUpperCase()}` : ''}
+          ✓ RESOLVED{ep.resolutionKind ? ` · ${resolutionLabel(ep.resolutionKind).toUpperCase()}` : ''}
         </span>
       )
     case 'expired':
