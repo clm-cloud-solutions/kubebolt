@@ -615,9 +615,11 @@ export function ShiftReportSection({
                 )}
               </span>
               <span className="flex-1" />
+              {/* Outlined, as the Overview's «Review plan →»: white on the
+                  status amber was 2:1, unreadable on the light theme. */}
               <Link
                 to={CAP_ACTIONS[c.id].to}
-                className="shrink-0 px-2.5 py-1 rounded-md bg-status-warn text-white text-[11px] font-mono font-semibold hover:opacity-90 transition-opacity"
+                className="shrink-0 px-2.5 py-1 rounded-md border border-status-warn/40 text-status-warn text-[11px] font-mono font-semibold hover:bg-status-warn-dim transition-colors"
               >
                 {CAP_ACTIONS[c.id].label}
               </Link>

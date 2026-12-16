@@ -186,6 +186,7 @@ export function CopilotPanel() {
     isOpen,
     isLoading,
     error,
+    errorKind,
     messages,
     pendingToolCalls,
     usedFallback,
@@ -910,7 +911,10 @@ export function CopilotPanel() {
 
         {isLoading && <StreamStatusHint />}
 
-        {error && (
+        {/* A limit the plan sets (out of credits, Kobi busy) reads as the chat
+            says it, not as a fault in red. */}
+        {error && errorKind && <TurnFailure message={error} kind={errorKind} />}
+        {error && !errorKind && (
           <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-kobi-st-error-dim text-kobi-st-error text-[11px]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span className="break-words">{error}</span>

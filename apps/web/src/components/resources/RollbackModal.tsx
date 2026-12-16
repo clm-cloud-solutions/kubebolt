@@ -169,7 +169,7 @@ export function RollbackModal({
   return (
     <Modal
       badge={
-        <span className="flex items-center gap-1 px-1 -mx-1 rounded bg-status-warn text-kb-bg font-semibold">
+        <span className="flex items-center gap-1 px-1 -mx-1 rounded bg-status-warn text-status-warn-ink font-semibold">
           <RotateCcw className="w-3 h-3" /> rollback
         </span>
       }
@@ -305,7 +305,7 @@ export function RollbackModal({
           onClick={submit}
           disabled={!canSubmit}
           title={disabledReason ?? `Rollback to revision ${targetRevision}`}
-          className="px-3 py-1.5 text-xs rounded bg-status-warn text-kb-bg border border-status-warn hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 font-medium"
+          className="px-3 py-1.5 text-xs rounded bg-status-warn text-status-warn-ink border border-status-warn hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 font-medium"
         >
           <RotateCcw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
           {busy ? 'Rolling back…' : `Rollback to revision ${targetRevision}`}
