@@ -13,7 +13,9 @@ go 1.26.0
 // fixes for CVE-2026-78667 (net/http) and CVE-2026-97031 (crypto/tls), both HIGH;
 // 1.26.10 adds CVE-2026-111943 (crypto/x509, HIGH).
 // 1.26.11 (2.6.6) adds CVE-2026-97054 (net/http MaxBytesReader, HIGH).
-toolchain go1.26.11
+// 1.26.12 (2026-12-17) adds CVE-2026-97044 (idna), CVE-2026-97047 and
+// CVE-2026-97053 (net/http), CVE-2026-97048 and CVE-2026-97049 (mime), all HIGH.
+toolchain go1.26.12
 
 replace github.com/kubebolt/kubebolt/packages/proto => ../../packages/proto
 
