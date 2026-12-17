@@ -12,6 +12,15 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
+      // `text-status-warn` only, per theme (globals.css
+      // --kb-status-warn-text-rgb): #f5a623 is 2:1 on white, so light-theme
+      // text takes #b45309. Fills keep #f5a623: in #b45309 the bars and dots
+      // read brown on paper.
+      textColor: {
+        status: {
+          warn: 'rgb(var(--kb-status-warn-text-rgb) / <alpha-value>)',
+        },
+      },
       colors: {
         // Every kb-* token goes through kbColor, so an opacity modifier works
         // (bg-kb-accent/90, border-kb-accent/30…). With a bare var() Tailwind
@@ -69,7 +78,8 @@ export default {
           'sigil-investigating': 'var(--kobi-sigil-investigating)',
           'sigil-awaiting': 'var(--kobi-sigil-awaiting)',
           // Kobi-scoped status (per-theme) — the app-wide `status` palette
-          // below is single-valued and stays untouched (Solo-Kobi scope).
+          // below is single-valued (Solo-Kobi scope), except the TEXT of its
+          // `warn` (extend.textColor above).
           'st-ok': 'rgb(var(--kobi-st-ok-rgb) / <alpha-value>)',
           'st-warn': 'rgb(var(--kobi-st-warn-rgb) / <alpha-value>)',
           'st-error': 'rgb(var(--kobi-st-error-rgb) / <alpha-value>)',
@@ -84,8 +94,14 @@ export default {
         status: {
           ok: '#22d68a',
           'ok-dim': 'rgba(34,214,138,0.12)',
+          // Fills, bars, dots and edges: the one amber, both themes. TEXT is
+          // per theme — see textColor below.
           warn: '#f5a623',
           'warn-dim': 'rgba(245,166,35,0.12)',
+          // Text ON a solid status-warn fill (buttons, highlighted chips), both
+          // themes: the dark theme's paper. White on #f5a623 is 2:1, and
+          // text-kb-bg turned light on the light theme.
+          'warn-ink': '#0b0c0b',
           error: '#ef4056',
           'error-dim': 'rgba(239,64,86,0.12)',
           info: '#4c9aff',

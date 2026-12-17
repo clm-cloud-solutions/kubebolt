@@ -67,6 +67,23 @@ export class CopilotRefusal extends Error {
   }
 }
 
+// copilotRefusalFor turns the server's refusals into the panel's words. The
+// chat and «New session with summary» share them: both call the model.
+export function copilotRefusalFor(
+  status: number,
+  parsed: { error?: string; limitType?: string } | null,
+): CopilotRefusal | null {
+  // Questions in flight at the server's limit, refused before the stream.
+  // Not an error.
+  if (status === 429 && parsed?.limitType === 'concurrent_turns') {
+    return new CopilotRefusal(
+      'busy',
+      parsed.error || 'Kobi is already answering as many questions as it allows at once.',
+    )
+  }
+  return null
+}
+
 // isAbort reports whether an error is a user-initiated cancel (cancelMessage →
 // AbortController.abort()). That is NOT a connection failure — the caller
 // renders it as "Stopped by you" — so it must propagate untouched.
@@ -152,14 +169,8 @@ export async function* sendCopilotChat(
     } catch {
       parsed = null
     }
-    // Questions in flight at the server's limit, refused before the stream.
-    // Not an error.
-    if (res.status === 429 && parsed?.limitType === 'concurrent_turns') {
-      throw new CopilotRefusal(
-        'busy',
-        parsed.error || 'Kobi is already answering as many questions as it allows at once.',
-      )
-    }
+    const refusal = copilotRefusalFor(res.status, parsed)
+    if (refusal) throw refusal
     if (parsed?.error) {
       throw new Error(parsed.error)
     }
@@ -227,6 +238,15 @@ export async function compactCopilotSession(
   })
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText)
+    let parsed: { error?: string; limitType?: string } | null = null
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = null
+    }
+    const refusal = copilotRefusalFor(res.status, parsed)
+    if (refusal) throw refusal
+    if (parsed?.error) throw new Error(parsed.error)
     throw new Error(`copilot compact failed (${res.status}): ${text}`)
   }
   return (await res.json()) as CompactResponse

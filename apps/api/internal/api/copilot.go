@@ -273,8 +273,7 @@ func (h *handlers) HandleCopilotChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CopilotChatRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeCopilotBody(w, r, &req) {
 		return
 	}
 	if len(req.Messages) == 0 {
@@ -1467,8 +1466,7 @@ func (h *handlers) HandleCopilotCompact(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req CopilotCompactRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
+	if !decodeCopilotBody(w, r, &req) {
 		return
 	}
 	if len(req.Messages) == 0 {

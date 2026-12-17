@@ -210,7 +210,7 @@ function AuthSettingsForm({
           <button
             type="button"
             onClick={() => setRestartConfirm(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-status-warn text-white hover:opacity-90 shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-status-warn text-status-warn-ink hover:opacity-90 shrink-0"
           >
             <Power className="w-3.5 h-3.5" />
             Restart now
@@ -417,7 +417,7 @@ function RestartConfirmDialog({
         <button
           type="button"
           onClick={onConfirm}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-status-warn text-white hover:opacity-90"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-status-warn text-status-warn-ink hover:opacity-90"
         >
           <Power className="w-3.5 h-3.5" />
           Restart now

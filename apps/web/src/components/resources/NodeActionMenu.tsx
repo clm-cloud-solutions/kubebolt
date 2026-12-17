@@ -251,7 +251,7 @@ function ConfirmPane({
 }) {
   const accentClasses =
     accent === 'warn'
-      ? 'bg-status-warn text-kb-bg border-status-warn'
+      ? 'bg-status-warn text-status-warn-ink border-status-warn'
       : 'bg-status-ok text-kb-bg border-status-ok'
   return (
     <div className="text-[12px]">

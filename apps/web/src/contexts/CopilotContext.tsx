@@ -62,6 +62,10 @@ interface CopilotContextValue {
    * limit, how many, until when; null otherwise. Stop ends the wait. */
   turnWait: TurnQueue | null
   error: string | null
+  /** Set when `error` is a limit the plan sets rather than a fault (a
+   * CopilotRefusal outside a chat turn, e.g. «New session with summary» past
+   * the month's credits): the panel says it as the chat does, not in red. */
+  errorKind: 'busy' | 'credits' | null
   messages: CopilotMessage[]
   pendingToolCalls: string[]
   usedFallback: boolean
@@ -257,7 +261,16 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
   const layout = useCopilotLayout()
   const [isOpen, setIsOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // One state for the message and its kind, so a later plain error can never
+  // keep the kind of an earlier refusal. setError keeps its old shape for the
+  // callers that only have words.
+  const [failure, setFailure] = useState<{ message: string; kind: 'busy' | 'credits' | null } | null>(null)
+  const setError = useCallback(
+    (message: string | null) => setFailure(message ? { message, kind: null } : null),
+    [],
+  )
+  const error = failure?.message ?? null
+  const errorKind = failure?.kind ?? null
   // Cancel + latency feedback for the in-flight turn. abortRef holds the live
   // AbortController so cancelMessage() can stop the stream; lastActivityAt is
   // bumped on every stream event so the UI can tell "still flowing" from
@@ -932,7 +945,10 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
         setSessionRounds(0)
         setLastRoundUsage(null)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to compact session')
+        // Past the month's credits or the plan's turns (finding #116), compact
+        // is refused like a question is: said as a limit, not as a fault.
+        if (err instanceof CopilotRefusal) setFailure({ message: err.message, kind: err.kind })
+        else setError(err instanceof Error ? err.message : 'Failed to compact session')
       } finally {
         setIsCompacting(false)
       }
@@ -1111,6 +1127,7 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
         lastActivityAt,
         turnWait,
         error,
+        errorKind,
         messages,
         pendingToolCalls,
         usedFallback,

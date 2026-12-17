@@ -397,11 +397,12 @@ function EfficiencyCard({
           </div>
         )
       ) : !metricsAvailable ? (
-        <div className="mt-3 flex items-center gap-2 rounded-lg bg-status-warn-dim/50 px-3 py-2 text-status-warn">
-          <AlertTriangle className="w-3 h-3 shrink-0" />
-          <span className="text-[10px] font-mono">
-            Metrics Server not detected — usage data unavailable
-          </span>
+        // The notice shape Billing uses for its soft limits: a faint tint with
+        // an edge, sentence text. A half-opaque amber fill in 10 px mono read
+        // as an alarm about something that is only missing.
+        <div className="mt-3 flex items-center gap-2 rounded-lg border border-status-warn-dim bg-status-warn-dim/20 px-3 py-2 text-xs text-status-warn">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>Metrics Server not detected — usage data unavailable.</span>
         </div>
       ) : requested <= 0 ? (
         <div className="mt-3 rounded-lg bg-kb-elevated px-3 py-2 text-[10px] font-mono text-kb-text-tertiary">
