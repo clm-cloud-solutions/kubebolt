@@ -18,6 +18,7 @@ import { ErrorHotspots } from './ErrorHotspots'
 import { TopLatencyWorkloads } from './TopLatencyWorkloads'
 import { NetworkDrops } from './NetworkDrops'
 import { siteDoc } from '@/utils/docs'
+import { MissingAddonView } from './MissingAddonView'
 
 // ReliabilityPage is the third dashboard sub-tab — the L7 lens on
 // what the cluster is actually serving. Driven entirely by Hubble
@@ -337,23 +338,55 @@ function HubbleL7StaleNotice({ lastSeen }: { lastSeen: number }) {
   )
 }
 
-// HubbleMissingPlaceholder — direct-nav fallback. The tab itself
-// hides when Hubble isn't detected, so seeing this means either a
-// stale link, a URL-typed visit, or Hubble disappeared mid-session
-// (the polling will hide the tab on the next tick). Copy explains
-// what the panels need to populate.
+// HubbleMissingPlaceholder — what the Reliability tab shows while no Hubble
+// flow reaches KubeBolt in the range on screen. The tab is never hidden
+// (B1 = b): the page draws its own structure, without figures, so a cluster
+// without Hubble sees what it would get and how to get it.
 function HubbleMissingPlaceholder() {
   return (
-    <div className="rounded-lg border border-kb-border bg-kb-card p-8 text-center space-y-2">
-      <h3 className="text-sm font-semibold text-kb-text-primary">
-        Reliability needs Hubble L7 visibility
-      </h3>
-      <p className="text-xs text-kb-text-secondary max-w-md mx-auto">
-        This view is populated by Hubble's HTTP flow telemetry shipped through the
-        KubeBolt Agent. Once Cilium + Hubble are running and the agent has L7 enabled,
-        the panels here populate automatically.
-      </p>
-    </div>
+    <MissingAddonView
+      icon={<Activity className="w-4 h-4" />}
+      title="See what this cluster is serving"
+      footnote="Needs Cilium with Hubble enabled · the agent ships the flows"
+      actions={
+        <>
+          <a
+            href={siteDoc('agent', 'the-chart')}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-2 text-xs font-medium text-white bg-kb-accent rounded-lg hover:bg-kb-accent/90 transition-colors text-center"
+          >
+            How to enable Hubble
+          </a>
+          <a
+            href={siteDoc('dashboard', 'reliability--golden-signals-honest-colors')}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-2 text-xs text-kb-text-primary border border-kb-border-active rounded-lg hover:bg-kb-card-hover transition-colors text-center"
+          >
+            What each panel shows
+          </a>
+        </>
+      }
+      emptyMessage="No data until Hubble flows arrive"
+      kpis={[
+        { label: 'Error rate', unit: '% 5xx', what: 'Share of requests that fail on the server side' },
+        { label: 'Latency', unit: 'ms avg', what: 'How long the cluster takes to answer' },
+        { label: 'Traffic', unit: 'req/s', what: 'How much traffic the cluster serves' },
+        { label: 'Network drops', unit: 'L4 drops', what: 'Connections denied or refused' },
+      ]}
+      panels={[
+        { title: 'Cluster error rate', what: '4xx and 5xx over time, with the request volume behind every point.', wide: true },
+        { title: 'Top Workloads · Traffic', what: 'The services that carry the load, and how their responses split.' },
+        { title: 'Error Hot-spots', what: 'Caller → service pairs that fail most: a 4xx points at the caller, a 5xx at the receiver.' },
+        { title: 'Top Workloads · Latency', what: 'The slowest workloads, and how their latency moved over the range.' },
+        { title: 'Network Drops', what: 'What a NetworkPolicy denies and which connections are refused, before any HTTP error shows.' },
+      ]}
+    >
+      Request rate, errors and latency for each workload, who calls whom and fails, and the connections a
+      NetworkPolicy drops. KubeBolt reads them from Hubble, Cilium&apos;s flow observer, with no change to your code.
+      Each panel below fills in as soon as flows arrive.
+    </MissingAddonView>
   )
 }
 
