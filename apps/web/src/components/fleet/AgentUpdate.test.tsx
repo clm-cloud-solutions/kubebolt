@@ -25,21 +25,39 @@ describe('AgentUpdate', () => {
     const { rerender, container } = render(<AgentUpdateBadge update={{ version: '1.4.9', latest: '1.4.9', level: 'current' }} onOpen={() => {}} />)
     expect(container.textContent).toBe('')
     rerender(<AgentUpdateBadge update={available} onOpen={() => {}} />)
-    expect(screen.getByRole('button').textContent).toContain('Agent 1.4.8 · update available')
+    expect(screen.getByRole('button').textContent).toContain('Agent 1.4.8 → 1.4.9')
+    expect(screen.getByRole('button').title).toMatch(/^Agent 1.4.9 is available/)
     rerender(<AgentUpdateBadge update={recommended} onOpen={() => {}} />)
-    expect(screen.getByRole('button').textContent).toContain('Agent 1.4.7 · update recommended')
+    expect(screen.getByRole('button').textContent).toContain('Agent 1.4.7 → 1.4.9')
+    expect(screen.getByRole('button').title).toMatch(/^Update recommended/)
   })
 
   it('never names 1.0.0 for an agent that does not report its version', () => {
     render(<AgentUpdateBadge update={unreported} onOpen={() => {}} />)
-    expect(screen.getByRole('button').textContent).toContain('Agent <1.4.4 · update recommended')
+    expect(screen.getByRole('button').textContent).toContain('Agent <1.4.4 → 1.4.9')
   })
 
   it('Fleet shows a tag only when an upgrade fixes something', () => {
     const { container, rerender } = render(<AgentUpdateTag update={available} />)
     expect(container.textContent).toBe('')
     rerender(<AgentUpdateTag update={unreported} />)
-    expect(container.textContent).toContain('Agent <1.4.4')
+    expect(container.textContent).toContain('Agent <1.4.4 → 1.4.9')
+  })
+
+  // Production, 2026-12-18: Fleet's tag was text inside the card's button, so
+  // a click on it entered the cluster. It opens the reasons and the command,
+  // and the card underneath never hears the click.
+  it("Fleet's tag opens the update and not the cluster", () => {
+    const onOpen = vi.fn()
+    const onCard = vi.fn()
+    render(
+      <div onClick={onCard}>
+        <AgentUpdateTag update={recommended} onOpen={onOpen} />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Agent 1.4.7 → 1.4.9/ }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onCard).not.toHaveBeenCalled()
   })
 
   it('the dialog gives the reasons and the server’s Helm command to copy', async () => {
