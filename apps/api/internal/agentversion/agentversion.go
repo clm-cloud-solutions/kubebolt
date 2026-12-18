@@ -17,7 +17,7 @@ import (
 // Latest is the newest agent release (the agent chart's appVersion, tag
 // agent-v<Latest>). Bump it with every agent release:
 // TestLatestMatchesTheAgentChart fails until it matches the chart.
-const Latest = "1.4.11"
+const Latest = "1.4.12"
 
 // Advisory is a reason to upgrade now: what an agent older than Below gets
 // wrong, in words for the person who runs it.
@@ -36,6 +36,10 @@ var Advisories = []Advisory{
 	{
 		Below:  "1.4.9",
 		Reason: "With Hubble flows on, it never forgets a flow key while its pod runs: active series only grow, and the traffic map draws connections that ended long ago.",
+	},
+	{
+		Below:  "1.4.12",
+		Reason: "A pod that cannot read its cluster's identity in its first 30 seconds, as on a node that joins before its network reaches the API server, reports the cluster as \"local\". KubeBolt refuses that agent, so the node's data stops until its pod restarts.",
 	},
 }
 

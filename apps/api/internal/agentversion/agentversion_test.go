@@ -19,9 +19,10 @@ func TestEvaluate(t *testing.T) {
 		reasons  int
 	}{
 		{"current", []string{Latest}, Latest, LevelCurrent, 0},
-		{"oldest live agent decides", []string{Latest, "1.4.8"}, "1.4.8", LevelRecommended, 1},
-		{"before both fixes", []string{"1.3.1"}, "1.3.1", LevelRecommended, 2},
-		{"a leading v is accepted", []string{"v1.4.7"}, "1.4.7", LevelRecommended, 2},
+		{"oldest live agent decides", []string{Latest, "1.4.8"}, "1.4.8", LevelRecommended, 2},
+		{"before every fix", []string{"1.3.1"}, "1.3.1", LevelRecommended, 3},
+		{"a leading v is accepted", []string{"v1.4.7"}, "1.4.7", LevelRecommended, 3},
+		{"before the cluster-identity fix only", []string{"1.4.11"}, "1.4.11", LevelRecommended, 1},
 		{"dev builds say nothing", []string{"dev", ""}, "", "", 0},
 	}
 	for _, c := range cases {

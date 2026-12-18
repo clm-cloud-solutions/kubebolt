@@ -9,7 +9,10 @@ each tag.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.12] — 2026-12-18
+
+The agent never reports a cluster it does not know, and builds on Go 1.26.12.
+Same v1.0 metric/label schema, drop-in within 1.x.
 
 ### Fixed
 
@@ -35,11 +38,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chart grants it unless `rbac.create=false`. To skip the lookup, set
   `cluster.id` to the UID of `kube-system`
   (`kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'`).
-- The backend, from the KubeBolt release that ships this fix, refuses an agent that reports
+- The backend, from KubeBolt 2.9.0, refuses an agent that reports
   `cluster_id="local"` or no cluster at all. An older agent that already fell
   back keeps reconnecting and logs `cluster identity unknown` until its pod
   restarts. Outside a cluster (a binary run by hand) the agent still reports
   `"local"`: set `KUBEBOLT_AGENT_CLUSTER_ID`.
+
+### Security
+
+- **Go 1.26.12** (CVE-2026-97044, CVE-2026-97047, CVE-2026-97048,
+  CVE-2026-97049, CVE-2026-97053), **`golang.org/x/net` 0.64.0** and
+  **`go-openapi/swag` 0.27.1** (CVE-2026-85280).
 
 ## [1.4.11] — 2026-11-25
 
