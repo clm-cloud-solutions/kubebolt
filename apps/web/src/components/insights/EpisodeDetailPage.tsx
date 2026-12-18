@@ -8,6 +8,8 @@ import { ErrorState } from '@/components/shared/ErrorState'
 import { statusBadge, sevChip, episodeDuration } from './EpisodeHistory'
 import { useSwitchCluster } from '@/hooks/useSwitchCluster'
 import { resolutionLabel } from '@/utils/episodeResolution'
+import { insightResourcePath } from '@/utils/insightResource'
+import { ClusterLink } from '@/components/shared/ClusterLink'
 
 // EpisodeDetailPage — one episode's whole story (Fase 2, PR 2.3): the
 // append-only transition timeline plus the deterministic side cards —
@@ -125,7 +127,22 @@ export function EpisodeDetailPage() {
           {statusBadge(ep)}
           <span className="px-2 py-0.5 rounded-full bg-kb-elevated text-kb-text-secondary text-[10px] font-mono">{ep.ruleId}</span>
         </div>
-        <div className="text-xs text-kb-text-tertiary font-mono mt-0.5">{ep.resource}</div>
+        <div className="text-xs text-kb-text-tertiary font-mono mt-0.5">
+          {/* Opens the object as it is now, in the episode's cluster; a
+              resolved episode's pod may be gone, and its page says so. */}
+          {insightResourcePath(ep.resource) ? (
+            <ClusterLink
+              cluster={ep.clusterId}
+              to={insightResourcePath(ep.resource)!}
+              className="text-kb-text-secondary underline decoration-kb-border-active underline-offset-2 hover:text-kb-text-primary"
+              title="Open this resource as it is now"
+            >
+              {ep.resource}
+            </ClusterLink>
+          ) : (
+            ep.resource
+          )}
+        </div>
       </div>
 
       {/* Meta */}
