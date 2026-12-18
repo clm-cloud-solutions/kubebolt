@@ -271,7 +271,9 @@ export function HomeKpis({ clusters, visibleIds, rollup, critical, high, canSeeC
       <KpiCard
         value={critical}
         unit="critical"
-        description={critical > 0 ? 'security findings' : 'nothing critical open'}
+        // Security only: open critical insights are counted in «Needs your
+        // attention», and «nothing critical open» here read as the whole fleet.
+        description={critical > 0 ? 'security findings' : 'no critical security finding'}
         viz={
           critical + high > 0 ? (
             <RingStat

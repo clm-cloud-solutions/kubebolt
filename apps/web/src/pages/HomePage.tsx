@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
+import { ClusterLink } from '@/components/shared/ClusterLink'
+import { insightAttentionItems } from '@/components/home/insightAttention'
 import {
   DollarSign,
   AlertTriangle,
+  Lightbulb,
   ChevronRight,
   Lock,
   Plus,
@@ -200,7 +203,7 @@ function ago(iso?: string): string {
 
 // Where a row comes from. Shown as a labelled icon at the start of every row,
 // so a mixed list (a cluster down, open findings) reads by kind at a glance.
-type AttentionSource = 'cluster' | 'security'
+type AttentionSource = 'cluster' | 'insights' | 'security'
 
 type AttentionItem = {
   sev: 'crit' | 'warn'
@@ -209,12 +212,16 @@ type AttentionItem = {
   hint: string
   where: string
   to: string
+  /** The cluster the row is about. Set → the row switches to it before opening
+   * the page, as every cross-cluster link on Home does (finding #81). */
+  cluster?: string
 }
 
 // Where each attention row comes from, as a labelled icon in a fixed-width
 // column: the eye sorts the rows by kind before reading any of them.
 const ATTENTION_SOURCE: Record<AttentionSource, { label: string; Icon: LucideIcon }> = {
   cluster: { label: 'Cluster', Icon: Unplug },
+  insights: { label: 'Insights', Icon: Lightbulb },
   security: { label: 'Security', Icon: ShieldAlert },
 }
 
@@ -274,14 +281,15 @@ function AttentionPanel({ items, tone }: { items: AttentionItem[]; tone: HomeTon
           <ShieldCheck className="w-7 h-7 text-status-ok mx-auto mb-2" />
           <div className="text-xs text-kb-text-primary">Nothing needs you right now</div>
           <div className="mt-1 text-[11px] text-kb-text-tertiary">
-            Every cluster is reporting and no critical findings are open.
+            Every cluster is reporting, and no critical insight or security finding is open.
           </div>
         </div>
       ) : (
         <div className="divide-y divide-kb-border">
           {items.map((it, i) => (
-            <Link
+            <ClusterLink
               key={`${it.to}-${i}`}
+              cluster={it.cluster}
               to={it.to}
               // Per-row severity rail: the list is sorted worst-first, and the
               // rail lets the eye confirm that without reading a single word.
@@ -301,7 +309,7 @@ function AttentionPanel({ items, tone }: { items: AttentionItem[]; tone: HomeTon
               </span>
               <span className="shrink-0 text-[11px] font-mono text-kb-text-tertiary">{it.where}</span>
               <ChevronRight className="w-3.5 h-3.5 shrink-0 text-kb-text-tertiary" />
-            </Link>
+            </ClusterLink>
           ))}
         </div>
       )}
@@ -622,6 +630,15 @@ export function HomePage() {
   const cisFailing =
     paid || LIMITED_TIME_IN_FREE ? (findings?.byKind?.misconfig ?? 0) : null
 
+  // Estado REAL de cada cluster. Misma queryKey que Fleet —una petición para
+  // las dos— y mismo origen que la salud del Overview.
+  const { data: insightSummary } = useQuery({
+    queryKey: ['insights-summary'],
+    queryFn: api.getInsightsSummary,
+    refetchInterval: 60_000,
+    retry: false,
+  })
+
   // Sólo lo accionable, ordenado por gravedad. Una fila que no pide nada del
   // lector no pertenece aquí — para "qué tengo" está Fleet.
   const attention_items: AttentionItem[] = []
@@ -689,6 +706,7 @@ export function HomePage() {
       to: '/security',
     })
   }
+  attention_items.push(...insightAttentionItems(clusters, insightSummary?.bySeverityCluster))
   attention_items.sort((a, b) => (a.sev === b.sev ? 0 : a.sev === 'crit' ? -1 : 1))
 
   // Kobi and Autopilot are the two things this product does that a dashboard
@@ -701,15 +719,6 @@ export function HomePage() {
     retry: false,
     staleTime: 60_000,
   })
-  // Estado REAL de cada cluster. Misma queryKey que Fleet —una petición para
-  // las dos— y mismo origen que la salud del Overview.
-  const { data: insightSummary } = useQuery({
-    queryKey: ['insights-summary'],
-    queryFn: api.getInsightsSummary,
-    refetchInterval: 60_000,
-    retry: false,
-  })
-
   const firstName = displayFirstName(me?.username)
   const now = useNow()
   // The page's tone: the worst thing on it. Nothing pending → calm.
