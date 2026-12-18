@@ -29,22 +29,26 @@ import { Bug, ShieldCheck, SlidersHorizontal, Radio, KeyRound } from 'lucide-rea
 //
 // Same underline-active grammar as DashboardSubTabs, for the same reason: these
 // are lenses on one surface, not separate destinations.
-export function SecuritySubTabs() {
+//
+// With no scanner reporting (`noScanner`), each lens says which scanner feeds it
+// («needs Trivy»), as the dashboard's tabs do for their add-ons (B1 = b).
+export function SecuritySubTabs({ noScanner = false }: { noScanner?: boolean }) {
+  const needs = (what: string) => (noScanner ? what : undefined)
   return (
-    <nav className="flex items-center gap-1 border-b border-kb-border -mt-1 mb-4">
-      <SubTab to="/security" end icon={<Bug className="w-3.5 h-3.5" />}>
+    <nav className="flex flex-wrap items-center gap-1 border-b border-kb-border -mt-1 mb-4">
+      <SubTab to="/security" end icon={<Bug className="w-3.5 h-3.5" />} needs={needs('Trivy')}>
         Vulnerabilities
       </SubTab>
-      <SubTab to="/security/configuration" icon={<SlidersHorizontal className="w-3.5 h-3.5" />}>
+      <SubTab to="/security/configuration" icon={<SlidersHorizontal className="w-3.5 h-3.5" />} needs={needs('Trivy or Kyverno')}>
         Configuration
       </SubTab>
-      <SubTab to="/security/permissions" icon={<KeyRound className="w-3.5 h-3.5" />}>
+      <SubTab to="/security/permissions" icon={<KeyRound className="w-3.5 h-3.5" />} needs={needs('Trivy')}>
         Permissions
       </SubTab>
-      <SubTab to="/security/compliance" icon={<ShieldCheck className="w-3.5 h-3.5" />}>
+      <SubTab to="/security/compliance" icon={<ShieldCheck className="w-3.5 h-3.5" />} needs={needs('Trivy')}>
         Compliance
       </SubTab>
-      <SubTab to="/security/runtime" icon={<Radio className="w-3.5 h-3.5" />}>
+      <SubTab to="/security/runtime" icon={<Radio className="w-3.5 h-3.5" />} needs={needs('Falco')}>
         Runtime
       </SubTab>
     </nav>
@@ -55,11 +59,14 @@ function SubTab({
   to,
   end,
   icon,
+  needs,
   children,
 }: {
   to: string
   end?: boolean
   icon: ReactNode
+  /** The scanner this lens's data comes from, while none reports. */
+  needs?: string
   children: ReactNode
 }) {
   return (
@@ -76,6 +83,11 @@ function SubTab({
     >
       <span className="shrink-0">{icon}</span>
       <span>{children}</span>
+      {needs && (
+        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-kb-elevated text-kb-text-tertiary text-[9px] font-mono leading-none">
+          needs {needs}
+        </span>
+      )}
     </NavLink>
   )
 }
