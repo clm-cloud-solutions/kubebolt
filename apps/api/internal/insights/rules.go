@@ -322,6 +322,35 @@ func newInsight(severity, resource, title, message, suggestion string, ev ...mod
 	}
 }
 
+// crashLoopStableWindow is how long a container must run, after a crash, to
+// count as out of its loop: the kubelet resets a container's restart back-off
+// once it has run that long, so the same mark says the loop is over.
+const crashLoopStableWindow = 10 * time.Minute
+
+// inCrashLoop: a container is in its restart loop while it waits out its
+// back-off AND in the gaps between two back-offs, when it runs again for a
+// moment or has just exited. Firing only while it waited resolved the episode
+// on every restart, as «auto-recovered», and reopened it at the next back-off:
+// a workload down the whole time showed ×10 flaps and recoveries nobody saw
+// (beta feedback, OBS-CAND-004). Recovery is now observed, not assumed: the
+// container has run crashLoopStableWindow since its last crash, or the pod is
+// gone.
+func inCrashLoop(cs corev1.ContainerStatus, now time.Time) bool {
+	if cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff" {
+		return true
+	}
+	if cs.LastTerminationState.Terminated == nil {
+		return false
+	}
+	switch {
+	case cs.State.Running != nil:
+		return now.Sub(cs.State.Running.StartedAt.Time) < crashLoopStableWindow
+	case cs.State.Terminated != nil:
+		return true
+	}
+	return false
+}
+
 // 1. CrashLoopBackOff with restarts > 3
 func crashLoopRule() Rule {
 	return Rule{
@@ -333,7 +362,7 @@ func crashLoopRule() Rule {
 			for _, pod := range state.Pods {
 				for _, cs := range pod.Status.ContainerStatuses {
 					threshold := stateThreshold(state, "crash-loop", 3)
-					if cs.State.Waiting != nil && cs.State.Waiting.Reason == "CrashLoopBackOff" && float64(cs.RestartCount) > threshold {
+					if inCrashLoop(cs, time.Now()) && float64(cs.RestartCount) > threshold {
 						message := fmt.Sprintf("Container %s in pod %s/%s is crash-looping with %d restarts", cs.Name, pod.Namespace, pod.Name, cs.RestartCount)
 						suggestion := "Check container logs with 'kubectl logs' and review the container's command/args and liveness probes."
 						ev := restartEvidence(pod, &cs, threshold)
@@ -1310,7 +1339,8 @@ func frequentRestartsRule() Rule {
 					cs := &pod.Status.ContainerStatuses[i]
 					// RestartCount is monotonic — it never falls, so on its own it can
 					// never clear this insight. Contrast crashLoopRule, which pairs the
-					// same counter with a LEVEL (Waiting.Reason) and is safe for it.
+					// same counter with the loop's state (inCrashLoop: the back-off, or
+					// a run younger than crashLoopStableWindow) and is safe for it.
 					// Here the clearing evidence is the current run holding Ready for
 					// readyGrace. A container with no recorded termination cannot be
 					// churning right now, so it does not fire.

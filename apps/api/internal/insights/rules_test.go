@@ -940,3 +940,35 @@ func TestHPAMaxedOutRule_FiresOnlyWhenItWantsMore(t *testing.T) {
 		}
 	}
 }
+
+// Beta feedback (OBS-CAND-004): between two back-offs the container runs for a
+// moment or has just exited. Those gaps are still the loop; only a run as long
+// as the kubelet's back-off reset is a recovery.
+func TestCrashLoopRule_StaysOpenBetweenBackOffs(t *testing.T) {
+	crashed := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1}}
+	cases := []struct {
+		name  string
+		state corev1.ContainerState
+		last  *corev1.ContainerStateTerminated
+		fires bool
+	}{
+		{"waiting out its back-off", corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}, crashed.Terminated, true},
+		{"running again for 30 s after a crash", corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: time.Now().Add(-30 * time.Second)}}}, crashed.Terminated, true},
+		{"just exited", crashed, crashed.Terminated, true},
+		{"running 11 min since its last crash", corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: time.Now().Add(-11 * time.Minute)}}}, crashed.Terminated, false},
+		{"running, never crashed", corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: time.Now().Add(-30 * time.Second)}}}, nil, false},
+		{"waiting for another reason", corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}, crashed.Terminated, false},
+	}
+	for _, tc := range cases {
+		p := pod("default", "api")
+		cs := corev1.ContainerStatus{Name: "api", RestartCount: 6, State: tc.state}
+		if tc.last != nil {
+			cs.LastTerminationState = corev1.ContainerState{Terminated: tc.last}
+		}
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{cs}
+		got := crashLoopRule().Evaluate(&ClusterState{Pods: []*corev1.Pod{p}})
+		if fired := len(got) == 1; fired != tc.fires {
+			t.Errorf("%s: fired = %v, want %v", tc.name, fired, tc.fires)
+		}
+	}
+}
