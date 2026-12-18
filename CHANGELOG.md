@@ -6,6 +6,56 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.0] — 2026-12-18
+
+Home's verdict counts open critical insights, an insight links to its object,
+a crash loop stays one episode, and Kobi's exported conversations keep what
+each step read. Reliability and Cost no longer disappear on a cluster without
+Hubble or OpenCost, and Security without a scanner says what each one would
+bring. Agent 1.4.12 waits for its cluster's identity instead of reporting
+`local`, and the API refuses an agent that does not know its cluster. Built on
+Go 1.26.12.
+
+This is a drop-in upgrade over 2.8.1: there is no migration and the chart has
+no new values. One thing to check: an agent that had reported its cluster as
+`local` is refused (see Upgrading in `docs/releases/v2.9.0.md`).
+
+### Added
+
+- **Reliability and Cost are never hidden.** Both tabs used to disappear on a
+  cluster without Hubble or OpenCost. They stay, with a «needs Hubble» /
+  «needs OpenCost» chip, and their page draws its own structure
+  (`MissingAddonView`): each KPI and panel by its title and what it would
+  answer, «—» where a figure goes, a message in each empty panel, and a card
+  with what the add-on brings and how to get it. Never an invented number.
+- **Security without a scanner** shows the same structure instead of KPIs at
+  zero. The card names Trivy Operator, Kyverno and Falco with what each fills,
+  and each lens says which scanner feeds it.
+- **An insight links to its object**: the name inside the Insights card's
+  message (`splitAtResource`), and the resource line of an episode's detail,
+  which switches to the episode's cluster first.
+- **Kobi's export keeps each tool's arguments**, short ones on the step's line
+  and long ones in a JSON block (`conversationMarkdown`).
+
+### Changed
+
+- **Home counts open critical insights** in its verdict and in «Needs your
+  attention»: one row per cluster with a critical insight open, from
+  `/insights/summary`, that switches to that cluster and opens its Insights.
+  Attention rows can name their cluster (`ClusterLink`). The «critical» card
+  is security only and says so.
+- **A crash loop is one episode.** `crashLoopRule` keeps the episode open
+  between back-offs (`inCrashLoop`) until the container has run 10 minutes
+  since its last crash, or the pod is gone; it used to resolve as
+  «auto-recovered» and reopen on every restart.
+- **An agent that does not know its cluster is refused** (finding #119):
+  `cluster_id="local"` or none is refused before auto-registration, instead of
+  being registered as a second cluster under the real one's name. Agents below
+  1.4.12 show «update recommended».
+- **Amber text has its own shade on the light theme**, and solid amber buttons
+  carry dark text (`status-warn-ink`) in both themes. Overview notices share
+  one compact shape.
+
 ### Fixed
 
 - **The cluster menu no longer names its cluster over Overview.** The name sat
@@ -13,6 +63,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to go back to the dashboard could land on it. The menu now opens with
   «Home», a divider and Overview; the topbar selector and the page header
   name the cluster.
+- **Resolutions read in words**: «auto-recovered» and «rule changed», never the
+  stored code (`resolutionLabel`).
+- **«New session with summary» says a refusal as the chat does,** and chat and
+  compact read at most 16 MiB of conversation (413 past it).
+- **Ask Kobi from an insight names the object once** («Pod default/api-7d9»,
+  not «default/Pod/default/api-7d9»).
+
+### Security
+
+- **Go 1.26.12** for CVE-2026-97044, CVE-2026-97047, CVE-2026-97048,
+  CVE-2026-97049 and CVE-2026-97053 (HIGH), in the API, web and agent images.
+- **`golang.org/x/net` 0.64.0** (CVE-2026-97044, CVE-2026-97047) and
+  **`go-openapi/swag` 0.27.1** (CVE-2026-85280).
+- **Third-party images, waived until 2027-01-15** in `.trivyignore-thirdparty`:
+  VictoriaMetrics and vmagent v1.157.0 (six Go 1.27.4 CVEs, no fixed release
+  yet), and the Azure MCP Server sidecar 4.0.0-beta.9 (busybox and openssl
+  CVEs not reachable in its use; the pin moves in January).
 
 ## [2.8.1] — 2026-12-02
 
