@@ -12,6 +12,7 @@ import { WorkloadLink } from '@/components/shared/kpi/CardLinks'
 import { podWorkload } from '@/utils/insightCases'
 import { FindingDetailModal } from '@/components/security/FindingDetailModal'
 import { SecuritySubTabs } from '@/components/security/SecuritySubTabs'
+import { SecurityNoScanners } from '@/components/security/SecurityNoScanners'
 import { WorkloadFindingsModal } from '@/components/security/WorkloadFindingsModal'
 import { SeverityDonut } from '@/components/security/SeverityDonut'
 import {
@@ -272,7 +273,7 @@ export function SecurityPage({ group = 'vulnerability' }: { group?: SecurityGrou
   })
   const [kpiRef, kpiWidth] = useElementWidth<HTMLDivElement>()
 
-  const { data: rt } = useQuery({
+  const { data: rt, isLoading: rtLoading } = useQuery({
     queryKey: ['runtime-events', cluster],
     queryFn: () => api.listRuntimeEvents({ cluster: cluster || undefined, since: '24h' }),
     refetchInterval: 30_000,
@@ -360,6 +361,10 @@ export function SecurityPage({ group = 'vulnerability' }: { group?: SecurityGrou
   const sourcesReporting = [cvesAll, cisFailingAll, policyAll, events.length].filter(
     (n) => n > 0,
   ).length
+  // No scanner has reported anywhere yet: the page draws its structure without
+  // figures and says what each scanner brings (B1 = b), instead of KPIs at zero
+  // that read as good news when nothing is looking.
+  const noScanner = !isLoading && !rtLoading && sourcesReporting === 0
 
   // Only bands with findings are drawn — see the file header.
   const bands = SEV_ORDER.map((s) => ({ sev: s, n: bySeverity[s] ?? 0 })).filter((b) => b.n > 0)
@@ -460,236 +465,242 @@ export function SecurityPage({ group = 'vulnerability' }: { group?: SecurityGrou
         </p>
       </div>
 
-      {/* The headline row in the site's card anatomy (KpiCard), the family
-          Home, Fleet and the cluster dashboards use. Each card keeps its number
-          and gains the chart that says where it comes from: the severity split
-          behind the criticals, the workloads carrying the most, the share with
-          a published fix, and when the runtime events landed.
+      {!noScanner && (
+        <>
+          {/* The headline row in the site's card anatomy (KpiCard), the family
+              Home, Fleet and the cluster dashboards use. Each card keeps its number
+              and gains the chart that says where it comes from: the severity split
+              behind the criticals, the workloads carrying the most, the share with
+              a published fix, and when the runtime events landed.
 
-          Tooltips matter more here than on other rows: "23 critical" means
-          different things depending on WHICH scanner produced it, and the page
-          normalizes four of them. */}
-      <div
-        ref={kpiRef}
-        className={`grid gap-4 ${kpiWidth ? '' : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'}`}
-        style={kpiWidth ? { gridTemplateColumns: `repeat(${columnsFor(kpiWidth, 280, 16, [4, 2, 1])}, minmax(0, 1fr))` } : undefined}
-      >
-        {/* Posture, not an incident: open criticals are worked through, they
-            don't page anyone, so this card doesn't light — the runtime card
-            does. Their red stays in the bar, and the primary card's bevel says
-            the verdict (red with criticals open, amber with highs): green only
-            when there is nothing to fix. The "new" count is every severity of
-            the lens, so it says "findings", not "critical". */}
-        <KpiCard
-          primary
-          verdict={(bySeverity.critical ?? 0) > 0 ? 'crit' : (bySeverity.high ?? 0) > 0 ? 'warn' : 'ok'}
-          value={bySeverity.critical ?? 0}
-          unit="critical"
-          description={
-            (data?.newLast24h ?? 0) > 0
-              ? `▲ ${data?.newLast24h} new ${data?.newLast24h === 1 ? 'finding' : 'findings'} in 24h`
-              : 'none new in 24h'
-          }
-          viz={
-            bandTotal > 0 ? (
-              <SplitBar
-                parts={[
-                  { value: bySeverity.critical ?? 0, color: KPI_COLOR.err },
-                  { value: bySeverity.high ?? 0, color: KPI_COLOR.warn },
-                  { value: bySeverity.medium ?? 0, color: KPI_COLOR.info },
-                  { value: bySeverity.low ?? 0, color: KPI_COLOR.muted },
-                ]}
-                left={`${Math.round(((bySeverity.critical ?? 0) / bandTotal) * 100)}% of ${bandTotal}`}
-                right={SEV_ORDER.filter((sv) => sv !== 'critical' && (bySeverity[sv] ?? 0) > 0)
-                  .map((sv) => `${bySeverity[sv]} ${sv}`)
-                  .join(' · ')}
-              />
-            ) : undefined
-          }
-          caption="Trivy · Kyverno · CIS, one severity scale"
-          info={
-            <>
-              <TooltipHeader>Critical findings</TooltipHeader>
-              <TooltipRow label="Sources" value="Trivy · Kyverno · CIS" />
-              <TooltipNote>
-                Severity as each scanner reports it, normalized to one scale. Runtime threats are
-                counted separately — they are events, not standing findings.
-              </TooltipNote>
-            </>
-          }
-        />
-        {/* Blast radius, not another severity tally. "394 high" says nothing
-            about how bad the situation is; "18 workloads affected, and one of
-            them carries 47 of the findings" says both how wide the problem is
-            and where to start. */}
-        <KpiCard
-          value={affected}
-          unit={`${unit}s affected`}
-          // The worst one is named by the first bar below; the sentence says
-          // how concentrated it is, so a long Role name never wraps the card.
-          description={
-            topResource
-              ? `the worst carries ${topCount} finding${topCount === 1 ? '' : 's'}`
-              : `${bySeverity.high ?? 0} high · ${bySeverity.critical ?? 0} critical`
-          }
-          viz={
-            (wlTop?.workloads ?? []).length > 0 ? (
-              <BarList
-                color={KPI_COLOR.warn}
-                rows={[...(wlTop?.workloads ?? [])]
-                  .sort((a, b) => b.total - a.total)
-                  .slice(0, 3)
-                  .map((w) => ({ label: w.name, value: w.total }))}
-              />
-            ) : undefined
-          }
-          caption={`findings per ${unit}, worst first`}
-          info={
-            <>
-              <TooltipHeader>Distinct {unit}s carrying a finding</TooltipHeader>
-              <TooltipNote>
-                A count of findings answers "how many", never "how bad". Ten findings across ten
-                workloads is a different morning than ten on one image everybody runs.
-              </TooltipNote>
-            </>
-          }
-        />
-        {/* The share is the figure and the count is the sentence: the card
-            used to say 735 three times (fixable, 100% of them, 735 with a fix). */}
-        <KpiCard
-          value={scopeTotal > 0 ? Math.round((fixable / scopeTotal) * 100) : 0}
-          unit="% fixable"
-          description={
-            scopeTotal > 0
-              ? `${fixable} of ${scopeTotal} have a published fix`
-              : 'nothing to fix'
-          }
-          viz={
-            scopeTotal > 0 ? (
-              <SemiGauge
-                percent={(fixable / scopeTotal) * 100}
-                color={KPI_COLOR.info}
-                legend={
-                  <Legend
-                    rows={[
-                      { color: KPI_COLOR.info, label: 'with a fix' },
-                      { color: KPI_COLOR.muted, label: `${scopeTotal - fixable} judgement call` },
+              Tooltips matter more here than on other rows: "23 critical" means
+              different things depending on WHICH scanner produced it, and the page
+              normalizes four of them. */}
+          <div
+            ref={kpiRef}
+            className={`grid gap-4 ${kpiWidth ? '' : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'}`}
+            style={kpiWidth ? { gridTemplateColumns: `repeat(${columnsFor(kpiWidth, 280, 16, [4, 2, 1])}, minmax(0, 1fr))` } : undefined}
+          >
+            {/* Posture, not an incident: open criticals are worked through, they
+                don't page anyone, so this card doesn't light — the runtime card
+                does. Their red stays in the bar, and the primary card's bevel says
+                the verdict (red with criticals open, amber with highs): green only
+                when there is nothing to fix. The "new" count is every severity of
+                the lens, so it says "findings", not "critical". */}
+            <KpiCard
+              primary
+              verdict={(bySeverity.critical ?? 0) > 0 ? 'crit' : (bySeverity.high ?? 0) > 0 ? 'warn' : 'ok'}
+              value={bySeverity.critical ?? 0}
+              unit="critical"
+              description={
+                (data?.newLast24h ?? 0) > 0
+                  ? `▲ ${data?.newLast24h} new ${data?.newLast24h === 1 ? 'finding' : 'findings'} in 24h`
+                  : 'none new in 24h'
+              }
+              viz={
+                bandTotal > 0 ? (
+                  <SplitBar
+                    parts={[
+                      { value: bySeverity.critical ?? 0, color: KPI_COLOR.err },
+                      { value: bySeverity.high ?? 0, color: KPI_COLOR.warn },
+                      { value: bySeverity.medium ?? 0, color: KPI_COLOR.info },
+                      { value: bySeverity.low ?? 0, color: KPI_COLOR.muted },
                     ]}
+                    left={`${Math.round(((bySeverity.critical ?? 0) / bandTotal) * 100)}% of ${bandTotal}`}
+                    right={SEV_ORDER.filter((sv) => sv !== 'critical' && (bySeverity[sv] ?? 0) > 0)
+                      .map((sv) => `${bySeverity[sv]} ${sv}`)
+                      .join(' · ')}
                   />
-                }
-              />
-            ) : undefined
-          }
-          caption="a version to bump, a field to set"
-          info={
-            <>
-              <TooltipHeader>Findings with a known remedy</TooltipHeader>
-              <TooltipNote>
-                The scanner shipped a concrete remediation with these — a version to bump, a field
-                to set. The rest need a judgement call, so this is where to start.
-              </TooltipNote>
-            </>
-          }
-        />
-        <KpiCard
-          alert={events.length > 0 ? 'crit' : undefined}
-          value={events.length}
-          unit={events.length === 1 ? 'runtime threat' : 'runtime threats'}
-          description={
-            newest ? (
-              <>
-                <Link
-                  to="/security/runtime"
-                  className="underline decoration-dotted underline-offset-2 hover:text-kb-text-primary transition-colors"
-                >
-                  {newest.ruleName}
-                </Link>
-                {newest.podName ? (
+                ) : undefined
+              }
+              caption="Trivy · Kyverno · CIS, one severity scale"
+              info={
+                <>
+                  <TooltipHeader>Critical findings</TooltipHeader>
+                  <TooltipRow label="Sources" value="Trivy · Kyverno · CIS" />
+                  <TooltipNote>
+                    Severity as each scanner reports it, normalized to one scale. Runtime threats are
+                    counted separately — they are events, not standing findings.
+                  </TooltipNote>
+                </>
+              }
+            />
+            {/* Blast radius, not another severity tally. "394 high" says nothing
+                about how bad the situation is; "18 workloads affected, and one of
+                them carries 47 of the findings" says both how wide the problem is
+                and where to start. */}
+            <KpiCard
+              value={affected}
+              unit={`${unit}s affected`}
+              // The worst one is named by the first bar below; the sentence says
+              // how concentrated it is, so a long Role name never wraps the card.
+              description={
+                topResource
+                  ? `the worst carries ${topCount} finding${topCount === 1 ? '' : 's'}`
+                  : `${bySeverity.high ?? 0} high · ${bySeverity.critical ?? 0} critical`
+              }
+              viz={
+                (wlTop?.workloads ?? []).length > 0 ? (
+                  <BarList
+                    color={KPI_COLOR.warn}
+                    rows={[...(wlTop?.workloads ?? [])]
+                      .sort((a, b) => b.total - a.total)
+                      .slice(0, 3)
+                      .map((w) => ({ label: w.name, value: w.total }))}
+                  />
+                ) : undefined
+              }
+              caption={`findings per ${unit}, worst first`}
+              info={
+                <>
+                  <TooltipHeader>Distinct {unit}s carrying a finding</TooltipHeader>
+                  <TooltipNote>
+                    A count of findings answers "how many", never "how bad". Ten findings across ten
+                    workloads is a different morning than ten on one image everybody runs.
+                  </TooltipNote>
+                </>
+              }
+            />
+            {/* The share is the figure and the count is the sentence: the card
+                used to say 735 three times (fixable, 100% of them, 735 with a fix). */}
+            <KpiCard
+              value={scopeTotal > 0 ? Math.round((fixable / scopeTotal) * 100) : 0}
+              unit="% fixable"
+              description={
+                scopeTotal > 0
+                  ? `${fixable} of ${scopeTotal} have a published fix`
+                  : 'nothing to fix'
+              }
+              viz={
+                scopeTotal > 0 ? (
+                  <SemiGauge
+                    percent={(fixable / scopeTotal) * 100}
+                    color={KPI_COLOR.info}
+                    legend={
+                      <Legend
+                        rows={[
+                          { color: KPI_COLOR.info, label: 'with a fix' },
+                          { color: KPI_COLOR.muted, label: `${scopeTotal - fixable} judgement call` },
+                        ]}
+                      />
+                    }
+                  />
+                ) : undefined
+              }
+              caption="a version to bump, a field to set"
+              info={
+                <>
+                  <TooltipHeader>Findings with a known remedy</TooltipHeader>
+                  <TooltipNote>
+                    The scanner shipped a concrete remediation with these — a version to bump, a field
+                    to set. The rest need a judgement call, so this is where to start.
+                  </TooltipNote>
+                </>
+              }
+            />
+            <KpiCard
+              alert={events.length > 0 ? 'crit' : undefined}
+              value={events.length}
+              unit={events.length === 1 ? 'runtime threat' : 'runtime threats'}
+              description={
+                newest ? (
                   <>
-                    {' · '}
-                    {newest.namespace ? (
-                      <WorkloadLink namespace={newest.namespace} name={podWorkload(newest.podName)} />
+                    <Link
+                      to="/security/runtime"
+                      className="underline decoration-dotted underline-offset-2 hover:text-kb-text-primary transition-colors"
+                    >
+                      {newest.ruleName}
+                    </Link>
+                    {newest.podName ? (
+                      <>
+                        {' · '}
+                        {newest.namespace ? (
+                          <WorkloadLink namespace={newest.namespace} name={podWorkload(newest.podName)} />
+                        ) : (
+                          podWorkload(newest.podName)
+                        )}
+                      </>
                     ) : (
-                      podWorkload(newest.podName)
+                      whereOf(newest) && ` · ${whereOf(newest)}`
                     )}
+                    {` · ${ago(newest.at)} ago`}
                   </>
                 ) : (
-                  whereOf(newest) && ` · ${whereOf(newest)}`
-                )}
-                {` · ${ago(newest.at)} ago`}
-              </>
-            ) : (
-              'none in 24h'
-            )
-          }
-          viz={
-            <EventTrack
-              events={events.map((e) => Date.parse(e.at) / 1000)}
-              from={Date.now() / 1000 - 86400}
-              to={Date.now() / 1000}
-              left="24h ago"
+                  'none in 24h'
+                )
+              }
+              viz={
+                <EventTrack
+                  events={events.map((e) => Date.parse(e.at) / 1000)}
+                  from={Date.now() / 1000 - 86400}
+                  to={Date.now() / 1000}
+                  left="24h ago"
+                />
+              }
+              caption="Falco · events, not standing findings"
+              info={
+                <>
+                  <TooltipHeader right={topRules.length > 0 ? 'last 24h' : undefined}>
+                    {topRules.length > 0 ? 'By rule' : 'Runtime threats'}
+                  </TooltipHeader>
+                  {topRules.length > 0 ? (
+                    <div className="space-y-1">
+                      {topRules.slice(0, 5).map(([rule, r]) => (
+                        <TooltipRow
+                          key={rule}
+                          color={KPI_COLOR.err}
+                          label={rule}
+                          value={<span className="whitespace-nowrap">{r.count}{r.workload ? ` · ${r.workload}` : ''}</span>}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <TooltipRow label="Source" value="Falco" />
+                  )}
+                  <TooltipNote>
+                    Falco events from the last 24h, not standing findings — this number falls on its own as
+                    events age out. The rule opens the Runtime lens; the workload, its page.
+                  </TooltipNote>
+                </>
+              }
             />
-          }
-          caption="Falco · events, not standing findings"
-          info={
-            <>
-              <TooltipHeader right={topRules.length > 0 ? 'last 24h' : undefined}>
-                {topRules.length > 0 ? 'By rule' : 'Runtime threats'}
-              </TooltipHeader>
-              {topRules.length > 0 ? (
-                <div className="space-y-1">
-                  {topRules.slice(0, 5).map(([rule, r]) => (
-                    <TooltipRow
-                      key={rule}
-                      color={KPI_COLOR.err}
-                      label={rule}
-                      value={<span className="whitespace-nowrap">{r.count}{r.workload ? ` · ${r.workload}` : ''}</span>}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <TooltipRow label="Source" value="Falco" />
-              )}
-              <TooltipNote>
-                Falco events from the last 24h, not standing findings — this number falls on its own as
-                events age out. The rule opens the Runtime lens; the workload, its page.
-              </TooltipNote>
-            </>
-          }
-        />
-      </div>
+          </div>
 
-      {/* Attribution, not a second KPI tier. Fed by byKind, because bySource can
-          never exceed two keys: CIS ships under source="trivy", and Falco writes
-          to the event store rather than emitting findings at all.
+          {/* Attribution, not a second KPI tier. Fed by byKind, because bySource can
+              never exceed two keys: CIS ships under source="trivy", and Falco writes
+              to the event store rather than emitting findings at all.
 
-          These used to be four cards repeating three numbers the strip above
-          already showed — nine cards for seven figures, and no way to tell
-          whether "CIS controls 3" and "CIS · compliance 3" were the same metric.
-          The strip above now carries severity and actionability; this carries
-          where it came from. */}
-      <div className="kb-panel flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3">
-        <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-kb-text-tertiary">
-          By source
-        </span>
-        {/* Where the findings come from, not how bad they are: the three
-            posture counts stay neutral (735 CVEs in red, with 70 critical,
-            read as 735 emergencies). Red is kept for Falco's live threats. */}
-        <SourceStat name="Trivy" value={cvesAll} sub="CVEs" />
-        <SourceStat name="CIS" value={cisFailingAll} sub="controls failing" />
-        <SourceStat name="Kyverno" value={policyAll} sub="violations" />
-        <SourceStat
-          name="Falco"
-          value={events.length}
-          accent={events.length > 0 ? 'text-status-error' : undefined}
-          sub="threats (24h)"
-          live={events.length > 0}
-        />
-      </div>
+              These used to be four cards repeating three numbers the strip above
+              already showed — nine cards for seven figures, and no way to tell
+              whether "CIS controls 3" and "CIS · compliance 3" were the same metric.
+              The strip above now carries severity and actionability; this carries
+              where it came from. */}
+          <div className="kb-panel flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3">
+            <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-kb-text-tertiary">
+              By source
+            </span>
+            {/* Where the findings come from, not how bad they are: the three
+                posture counts stay neutral (735 CVEs in red, with 70 critical,
+                read as 735 emergencies). Red is kept for Falco's live threats. */}
+            <SourceStat name="Trivy" value={cvesAll} sub="CVEs" />
+            <SourceStat name="CIS" value={cisFailingAll} sub="controls failing" />
+            <SourceStat name="Kyverno" value={policyAll} sub="violations" />
+            <SourceStat
+              name="Falco"
+              value={events.length}
+              accent={events.length > 0 ? 'text-status-error' : undefined}
+              sub="threats (24h)"
+              live={events.length > 0}
+            />
+          </div>
+        </>
+      )}
 
-      <SecuritySubTabs />
+      <SecuritySubTabs noScanner={noScanner} />
 
-      {group === 'runtime' ? (
+      {noScanner ? (
+        <SecurityNoScanners />
+      ) : group === 'runtime' ? (
         <RuntimeOnly cluster={cluster} />
       ) : (
       // Full width. The side column held one hint and a panel that now lives in
