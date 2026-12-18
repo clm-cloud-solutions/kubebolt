@@ -30,6 +30,29 @@ describe('buildTriggerPrompt — insight', () => {
     expect(out).toContain('Last seen: 2026-04-21T10:00:00Z')
   })
 
+  it('writes a qualified resource once, as the insight card sends it', () => {
+    const out = buildTriggerPrompt({
+      type: 'insight',
+      insight: {
+        severity: 'critical',
+        title: 'Pod in CrashLoopBackOff',
+        message: 'Container busybox in pod default/api-7d9 is crash-looping with 4 restarts',
+        resource: 'Pod/default/api-7d9',
+        namespace: 'default',
+      },
+    })
+    expect(out).toContain('Resource: Pod default/api-7d9')
+    expect(out).not.toContain('default/Pod/default')
+  })
+
+  it('writes a cluster-scoped resource as kind and name', () => {
+    const out = buildTriggerPrompt({
+      type: 'insight',
+      insight: { severity: 'critical', title: 'Node not ready', message: 'm', resource: 'Node/worker-1', namespace: '' },
+    })
+    expect(out).toContain('Resource: Node worker-1')
+  })
+
   it('handles missing optional fields gracefully', () => {
     const payload: InsightTriggerPayload = {
       type: 'insight',

@@ -214,7 +214,15 @@ export function buildTriggerPrompt(payload: CopilotTriggerPayload): string {
         ``,
         `Insight: ${i.severity} — ${i.title}`,
       ]
-      if (i.namespace && (i.resource || i.name)) {
+      // An insight's resource already comes qualified, Kind/namespace/name
+      // (or Kind/name): prefixing the namespace wrote it twice
+      // («default/Pod/default/api-7d9»). It reads as «Pod default/api-7d9».
+      const qualified = !i.name && i.resource ? i.resource.split('/') : []
+      if (qualified.length === 3) {
+        lines.push(`Resource: ${qualified[0]} ${qualified[1]}/${qualified[2]}`)
+      } else if (qualified.length === 2) {
+        lines.push(`Resource: ${qualified[0]} ${qualified[1]}`)
+      } else if (i.namespace && (i.resource || i.name)) {
         const ref = i.name ?? i.resource
         lines.push(`Resource: ${i.namespace}/${ref}`)
       } else if (i.resource) {

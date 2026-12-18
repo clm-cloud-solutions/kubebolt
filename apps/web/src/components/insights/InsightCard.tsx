@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Insight } from '@/types/kubernetes'
 import { eeInsightEnvironments } from '@/ee/registry'
+import { insightResourcePath, splitAtResource } from '@/utils/insightResource'
 import type { InsightMute } from '@/services/api'
 import { api } from '@/services/api'
 import { formatAge } from '@/utils/formatters'
@@ -43,6 +44,8 @@ const severityConfig = {
 
 export function InsightCard({ insight, mute, pierced }: InsightCardProps) {
   const config = severityConfig[insight.severity]
+  const resourceTo = insightResourcePath(insight.resource)
+  const inMessage = resourceTo ? splitAtResource(insight.message, insight.resource) : null
   const { hasRole } = useAuth()
   const canMute = hasRole('editor')
   const isAdmin = hasRole('admin')
@@ -101,7 +104,26 @@ export function InsightCard({ insight, mute, pierced }: InsightCardProps) {
               </span>
             </div>
           </div>
-          <p className="text-xs text-kb-text-secondary mb-2">{insight.message}</p>
+          {/* The object the insight is about, one click away (beta feedback),
+              on its name where the message names it. The Active list is the
+              active cluster's, so a plain link lands in the right place. */}
+          <p className="text-xs text-kb-text-secondary mb-2">
+            {inMessage && resourceTo ? (
+              <>
+                {inMessage.before}
+                <Link
+                  to={resourceTo}
+                  className="text-kb-text-primary underline decoration-kb-border-active underline-offset-2 hover:decoration-kb-text-primary"
+                  title="Open this resource"
+                >
+                  {inMessage.name}
+                </Link>
+                {inMessage.after}
+              </>
+            ) : (
+              insight.message
+            )}
+          </p>
           {insight.suggestion && (
             <div className="bg-kb-bg rounded-md px-3 py-2 mb-2">
               <span className="text-[10px] font-mono text-kb-text-tertiary uppercase tracking-[0.06em]">Suggestion: </span>
@@ -109,7 +131,20 @@ export function InsightCard({ insight, mute, pierced }: InsightCardProps) {
             </div>
           )}
           <div className="flex items-center gap-3 text-[10px] font-mono text-kb-text-tertiary">
-            <span>{insight.resource}</span>
+            {/* The Kind/namespace/name line only when the message does not
+                name the object: then it is the link. */}
+            {!inMessage &&
+              (resourceTo ? (
+                <Link
+                  to={resourceTo}
+                  className="text-kb-text-secondary underline decoration-kb-border-active underline-offset-2 hover:text-kb-text-primary"
+                  title="Open this resource"
+                >
+                  {insight.resource}
+                </Link>
+              ) : (
+                <span>{insight.resource}</span>
+              ))}
             {insight.namespace && <span>{insight.namespace}</span>}
             {/* Same rule chip the History card carries (in-vivo 01-sep: the
                 active view never named the rule) — and the anchor the
