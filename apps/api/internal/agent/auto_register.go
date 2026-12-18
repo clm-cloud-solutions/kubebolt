@@ -91,6 +91,28 @@ func IsSelfCluster(clusterID, selfClusterID string) bool {
 	return selfClusterID != "" && clusterID == selfClusterID
 }
 
+// UnknownClusterID is the cluster_id of an agent that does not know which
+// cluster it runs in. Agents up to 1.4.11 report it when they cannot read the
+// kube-system namespace UID during their first 30 seconds, and keep it until
+// the pod restarts; resolveAgentID returns it when neither the identity nor the
+// Hello names a cluster.
+//
+// It is not a cluster. Every agent that started before its node could reach
+// the apiserver reports the same value, whatever cluster it runs in.
+// Registering it showed a node added to a cluster as a second cluster under the
+// real one's name, and two clusters would share it. The Channel handler
+// refuses such an agent (agentClusterUnknown), and no registration path
+// registers it (IsUnknownClusterID).
+const UnknownClusterID = "local"
+
+// IsUnknownClusterID reports whether clusterID names no cluster: empty, or
+// UnknownClusterID. Every site that registers a cluster from an agent's
+// cluster_id checks it: the live path (maybeAutoRegisterCluster) and the boot
+// restore of persisted agent records (cmd/server/main.go).
+func IsUnknownClusterID(clusterID string) bool {
+	return clusterID == "" || clusterID == UnknownClusterID
+}
+
 // maybeAutoRegisterCluster registers clusterID with the manager when
 // auto-register is enabled AND the agent advertises the kube-proxy
 // capability AND a registrar is wired AND the agent's cluster_id is
@@ -103,6 +125,14 @@ func IsSelfCluster(clusterID, selfClusterID string) bool {
 // durable: nothing removes it when the agent disconnects (see server.go).
 func maybeAutoRegisterCluster(reg ClusterRegistrar, registry *channel.AgentRegistry, autoRegister bool, clusterID, displayName string, capabilities []string, selfClusterID string) bool {
 	if reg == nil || !autoRegister {
+		return false
+	}
+	if IsUnknownClusterID(clusterID) {
+		// Channel refuses such an agent before it gets here; this guard keeps the
+		// rule in the function every live registration goes through.
+		slog.Warn("auto-register skipped: the agent does not know which cluster it runs in",
+			slog.String("cluster_id", clusterID),
+		)
 		return false
 	}
 	if IsSelfCluster(clusterID, selfClusterID) {

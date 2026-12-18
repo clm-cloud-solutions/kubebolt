@@ -49,8 +49,12 @@ cluster:
   # operators querying VictoriaMetrics directly.
   name: ""
   # Override the auto-discovered cluster_id (kube-system namespace
-  # UID). Leave empty unless migrating a legacy install that emitted
-  # a different value historically.
+  # UID). Empty: each agent pod reads the UID from the apiserver at
+  # startup and waits up to 5 minutes for it (it never connects
+  # without it). Set it to that UID to skip the lookup, e.g. when new
+  # nodes join before their pods can reach the apiserver:
+  #   kubectl get namespace kube-system -o jsonpath='{.metadata.uid}'
+  # Also used to migrate a legacy install that emitted another value.
   id: ""
 
 # ─── Hubble flow collector ─────────────────────────────────

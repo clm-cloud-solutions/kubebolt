@@ -471,16 +471,17 @@ export function Sidebar({ overview, collapsed: collapsedProp }: SidebarProps) {
           kb-text-primary (instead of secondary) so the nav reads with
           presence; counts and section titles stay subdued as metadata. */}
       <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {/* The way out of the cluster, on top of its menu: «Home», then the
-            cluster's name over the menu (2.8.1). The only way back used to be
-            the small «Fleet» crumb in the topbar. */}
+        {/* The way out of the cluster, on top of its menu: «Home» and a
+            divider (2.8.1). The only way back used to be the small «Fleet»
+            crumb in the topbar. The cluster's name is not repeated here: right
+            over Overview it read as a link to the dashboard (after 2.8.1). */}
         {variant === 'cluster' && <ClusterExit collapsed={collapsed} />}
 
         {/* Overview link — sólo en el menú de cluster: apunta al dashboard del
             cluster ACTIVO, así que en global era el único enlace del menú que
             cambiaba de altitud sin decirlo. */}
         {variant === 'cluster' && (
-        <div className="!mt-2">
+        <div className="!mt-3">
           <NavLink
             to="/"
             title={collapsed ? 'Overview' : undefined}

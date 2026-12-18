@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { conversationMarkdown } from './conversationMarkdown'
 import {
   X,
   Square,
@@ -115,39 +116,7 @@ function relativeTimeShort(iso: string): string {
 // exportConversationMarkdown renders the visible transcript to a .md file and
 // triggers a browser download — for pasting into postmortems / RCA docs.
 function exportConversationMarkdown(messages: CopilotMessage[], title: string | null): void {
-  const lines: string[] = [`# ${title || 'Kobi conversation'}`, '']
-  // Per-message time turns the export into a real timeline (postmortems / RCA).
-  const stamp = (m: CopilotMessage) =>
-    m.timestamp instanceof Date && !Number.isNaN(m.timestamp.getTime())
-      ? ` · ${m.timestamp.toLocaleString()}`
-      : ''
-  for (const m of messages) {
-    if (m.kind === 'compact-notice') {
-      lines.push('> _(conversation compacted here)_', '')
-      continue
-    }
-    if (m.kind === 'maxrounds-notice') {
-      lines.push(`> _(reached the tool-step limit${m.maxRoundsLimit ? ` of ${m.maxRoundsLimit}` : ''} here — investigation paused)_`, '')
-      continue
-    }
-    if (m.role === 'user' && (m.content ?? '').trim()) {
-      lines.push(`## You${stamp(m)}`, '', m.content.trim(), '')
-    } else if (m.role === 'assistant' && (m.content ?? '').trim()) {
-      lines.push(`## Kobi${stamp(m)}`, '', m.content.trim(), '')
-    }
-    if (m.toolCalls?.length) {
-      for (const tc of m.toolCalls) {
-        lines.push(`- 🔧 \`${tc.name}\``)
-      }
-      lines.push('')
-    }
-    if (m.failure) {
-      const lead =
-        m.failure.kind === 'busy' ? 'Kobi was busy' : m.failure.kind === 'credits' ? 'Out of AI credits' : "Kobi couldn't finish"
-      lines.push(`> _(${lead}: ${m.failure.message})_`, '')
-    }
-  }
-  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' })
+  const blob = new Blob([conversationMarkdown(messages, title)], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   const slug = (title || 'kobi-conversation').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -186,6 +155,7 @@ export function CopilotPanel() {
     isOpen,
     isLoading,
     error,
+    errorKind,
     messages,
     pendingToolCalls,
     usedFallback,
@@ -910,7 +880,10 @@ export function CopilotPanel() {
 
         {isLoading && <StreamStatusHint />}
 
-        {error && (
+        {/* A limit the plan sets (out of credits, Kobi busy) reads as the chat
+            says it, not as a fault in red. */}
+        {error && errorKind && <TurnFailure message={error} kind={errorKind} />}
+        {error && !errorKind && (
           <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-kobi-st-error-dim text-kobi-st-error text-[11px]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span className="break-words">{error}</span>

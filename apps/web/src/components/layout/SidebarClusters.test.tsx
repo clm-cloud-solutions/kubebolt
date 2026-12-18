@@ -55,10 +55,13 @@ describe('the sidebar’s door between the two altitudes', () => {
     expect(await screen.findByText('overview page')).toBeTruthy()
   })
 
-  it('inside a cluster, leads Home and names the cluster over its menu', async () => {
+  it('inside a cluster, leads Home and leaves naming the cluster to the topbar', () => {
     renderAt(<ClusterExit collapsed={false} />)
     expect(screen.getByRole('link', { name: /Home/ }).getAttribute('href')).toBe('/home')
-    expect(await screen.findByText('kind-kubebolt-dev')).toBeTruthy()
-    expect(screen.getByText('Cluster')).toBeTruthy()
+    // A name right over Overview read as a link to the dashboard and was not
+    // one: the only link here is Home.
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.queryByText('kind-kubebolt-dev')).toBeNull()
+    expect(screen.queryByText('Cluster')).toBeNull()
   })
 })

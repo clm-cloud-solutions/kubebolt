@@ -275,6 +275,26 @@ func (s *Server) Channel(stream agentv2.AgentChannel_ChannelServer) error {
 		return status.Error(codes.InvalidArgument, "first message must be Hello")
 	}
 
+	// An agent that does not know which cluster it runs in is refused before
+	// anything looks at its cluster_id: auto-registration would show it as a
+	// second cluster. The refusal closes the stream before Welcome, so none of
+	// its samples are written; they would carry a cluster_id no cluster has.
+	// The agent logs the message and keeps reconnecting, and a restart of its
+	// pod reads the UID again.
+	if agentClusterUnknown(id, hello.GetClusterHint()) {
+		attrs := []any{
+			slog.String("node_name", hello.GetNodeName()),
+			slog.String("cluster_hint", hello.GetClusterHint()),
+			slog.String("agent_version", hello.GetAgentVersion()),
+			slog.String("cluster_name", hello.GetLabels()["kubebolt.io/cluster-name"]),
+		}
+		if id != nil {
+			attrs = append(attrs, slog.String("tenant_id", id.TenantID), slog.String("auth_mode", string(id.Mode)))
+		}
+		slog.Warn("agent refused — it does not know which cluster it runs in", attrs...)
+		return status.Error(codes.FailedPrecondition, unknownClusterMessage)
+	}
+
 	agentID, clusterID := resolveAgentID(id, hello.GetNodeName(), hello.GetClusterHint(), agentRoleFromHello(hello))
 
 	logAttrs := []any{
@@ -640,6 +660,23 @@ func autoRegisterDisplayName(hello *agentv2.Hello, clusterID string) string {
 	return base + agentProxySuffix
 }
 
+// unknownClusterMessage is what a refused agent logs (as the error of its
+// session) and what its operator has to act on.
+const unknownClusterMessage = "cluster identity unknown: the agent could not read the kube-system namespace when it started, " +
+	"so it does not know which cluster it runs in. Restart the agent pod. If it happens again, set cluster.id in the " +
+	"kubebolt-agent chart to the UID of the kube-system namespace (kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
+
+// agentClusterUnknown reports whether a Hello leaves the agent's cluster
+// unknown: the agent says so itself (UnknownClusterID), or it names none and
+// its identity names none either. An agent that names no cluster but holds an
+// identity bound to a cluster is that cluster, as resolveAgentID says.
+func agentClusterUnknown(id *auth.AgentIdentity, clusterHint string) bool {
+	if clusterHint != "" {
+		return clusterHint == UnknownClusterID
+	}
+	return id == nil || IsUnknownClusterID(id.ClusterID)
+}
+
 // resolveAgentID returns a stable agent identifier. With an authenticated
 // identity it derives sha256(tenant|cluster|node)[:16] so reconnects land
 // on the same id without persistence (Sprint B replaces with a ULID stored
@@ -657,9 +694,9 @@ func autoRegisterDisplayName(hello *agentv2.Hello, clusterID string) string {
 //     cluster), disabled mode, and the historical OSS multi-cluster topology
 //     "one backend, agents from N clusters" that was silently broken by the
 //     prior `"local"` hardcode.
-//  3. "local"      — last-resort sentinel, used only when both the auth
-//     identity AND the agent itself failed to report a cluster_id (e.g.
-//     agent's kube-system UID lookup raced with startup permissions).
+//  3. UnknownClusterID ("local") — when neither names a cluster. It names no
+//     cluster: Channel refuses the agent (agentClusterUnknown) before this
+//     result registers or stamps anything.
 //
 // Pre-fix code dropped clusterHint on the floor and collapsed every agent
 // without an auth-set ClusterID to "local", which is why two distinct kind
@@ -673,7 +710,7 @@ func resolveAgentID(id *auth.AgentIdentity, nodeName, clusterHint, role string) 
 		cluster = id.ClusterID
 	}
 	if cluster == "" {
-		cluster = "local"
+		cluster = UnknownClusterID
 	}
 	// Derive a STABLE agent_id from (tenant, cluster, node, role) so a
 	// reconnecting agent reuses its registry slot + persisted record instead of

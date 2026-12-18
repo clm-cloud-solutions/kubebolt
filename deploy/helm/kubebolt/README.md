@@ -98,6 +98,7 @@ target. In 2.x, these ask something of you:
 | 2.6.3 | RBAC you manage yourself (`rbac.create=false`): grant `get`, `list` and `watch` on `externalsecrets`, `secretstores` and `clustersecretstores` (`external-secrets.io`), or Kobi cannot read them. |
 | 2.6.6 | If you pinned the Azure MCP Server sidecar image yourself (`mcpConnectors.azure.sidecar.image`, or a mirror in a private registry), move it to `4.0.0-beta.6`: the API speaks to 4.0. |
 | 2.7.0 | Agent 1.4.10: an agent release with both `agent.promRead.cost.enabled` and the OpenCost exporter (`collectors.exporters.opencost` or `opencost.enabled`) fails `helm upgrade`; turn one off. Agent values that set `resources` (a full copy of the chart's values file does) keep 128Mi / 100m instead of the new 256Mi / 500m. |
+| 2.9.0 | An agent that reports its cluster as `local` is refused: up to 1.4.11, an agent on a node that cannot reach the API server in its first 30 seconds does. Upgrade agents to 1.4.12, or set the agent's `cluster.id` to the UID of `kube-system`. |
 
 Coming from 1.x, read
 [COMPATIBILITY.md](https://github.com/clm-cloud-solutions/kubebolt/blob/main/docs/COMPATIBILITY.md)

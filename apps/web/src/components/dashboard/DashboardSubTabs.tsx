@@ -12,20 +12,14 @@ import { useDashboardRange } from '@/hooks/useDashboardRange'
 // (topology), while these are sub-views of the same "monitoring"
 // mode.
 //
-// Reliability is conditional: surfaces only when Hubble is shipping
-// flows into VM (L3/L4 baseline — `useHubbleAvailable` since
-// 1.11/Item 3). The tab stays visible on clusters where Hubble runs
-// but L7 isn't exposed (GKE managed Dataplane V2) so the operator
-// gets actionable copy explaining the limitation — see
-// `HubbleL7UnavailablePlaceholder` in ReliabilityPage.tsx. Hide
-// only when no Hubble at all, to avoid a tab that yields nothing.
-//
-// Cost is likewise conditional: surfaces only when OpenCost is
-// shipping cost series into VM (`useCostAvailable`). It carries a
-// "Beta" pill — the surface is available to every plan while in beta;
-// when the Team tier lands it becomes the gate. Same
-// present-or-hidden rule as Reliability so a cluster with no cost
-// feed doesn't get a dead tab.
+// Reliability and Cost are never hidden (beta feedback, B1, 2026-12-17).
+// Both used to disappear without their add-on — Hubble flows in VM
+// (`useHubbleAvailable`) and OpenCost's cost series (`useCostAvailable`) —
+// and nobody who lacked the add-on found out what they were missing. Now
+// the tab stays with a «needs Hubble» / «needs OpenCost» chip, and its page
+// says what it would show and how to get it (`HubbleMissingPlaceholder`,
+// `CostUnavailablePlaceholder`). Cost carries a "Beta" pill once its data
+// flows: available to every plan while in beta.
 //
 // Visual: underline-active pattern with a small lucide icon ahead
 // of each label. Icons are 14px so they don't compete with the
@@ -39,8 +33,13 @@ export function DashboardSubTabs() {
   // Same range as the page below: the tab shows while the range on
   // screen holds Hubble flows, even if the feed has paused since.
   const [rangeMinutes] = useDashboardRange()
-  const { available: hubbleAvailable } = useHubbleAvailable(rangeMinutes)
-  const { available: costAvailable } = useCostAvailable()
+  const { available: hubbleAvailable, isLoading: hubbleLoading } = useHubbleAvailable(rangeMinutes)
+  const { available: costAvailable, isLoading: costLoading } = useCostAvailable()
+  // Never hidden (beta feedback, B1): a tab that disappeared without its
+  // add-on hid the capability from everyone who lacked it. It stays, and says
+  // what it needs; its page explains how to get it.
+  const hubbleMissing = !hubbleAvailable && !hubbleLoading
+  const costMissing = !costAvailable && !costLoading
   return (
     <nav className="flex items-center gap-1 border-b border-kb-border -mt-1 mb-4">
       <SubTab to="/" end icon={<LayoutDashboard className="w-3.5 h-3.5" />}>
@@ -49,16 +48,17 @@ export function DashboardSubTabs() {
       <SubTab to="/capacity" icon={<Gauge className="w-3.5 h-3.5" />}>
         Capacity
       </SubTab>
-      {hubbleAvailable && (
-        <SubTab to="/reliability" icon={<Activity className="w-3.5 h-3.5" />}>
-          Reliability
-        </SubTab>
-      )}
-      {costAvailable && (
-        <SubTab to="/cost" icon={<DollarSign className="w-3.5 h-3.5" />} badge="Beta">
-          Cost
-        </SubTab>
-      )}
+      <SubTab to="/reliability" icon={<Activity className="w-3.5 h-3.5" />} needs={hubbleMissing ? 'Hubble' : undefined}>
+        Reliability
+      </SubTab>
+      <SubTab
+        to="/cost"
+        icon={<DollarSign className="w-3.5 h-3.5" />}
+        badge={costMissing ? undefined : 'Beta'}
+        needs={costMissing ? 'OpenCost' : undefined}
+      >
+        Cost
+      </SubTab>
     </nav>
   )
 }
@@ -68,12 +68,15 @@ function SubTab({
   end,
   icon,
   badge,
+  needs,
   children,
 }: {
   to: string
   end?: boolean
   icon: ReactNode
   badge?: string
+  /** The add-on this tab's data comes from, when it is missing. */
+  needs?: string
   children: ReactNode
 }) {
   return (
@@ -93,6 +96,11 @@ function SubTab({
       {badge && (
         <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-kb-accent-light text-kb-accent text-[9px] font-mono uppercase tracking-[0.06em] leading-none">
           {badge}
+        </span>
+      )}
+      {needs && (
+        <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-kb-elevated text-kb-text-tertiary text-[9px] font-mono leading-none">
+          needs {needs}
         </span>
       )}
     </NavLink>

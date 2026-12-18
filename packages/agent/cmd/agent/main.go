@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -106,7 +105,19 @@ func main() {
 	kc := kubelet.New(*nodeIP)
 	slog.Info("kubelet target", slog.String("url", kc.BaseURL()))
 
-	clusterID, clusterName := resolveClusterIdent(rootCtx)
+	clusterID, clusterName, err := resolveClusterIdent(rootCtx)
+	if err != nil {
+		if rootCtx.Err() != nil {
+			slog.Info("shutting down before the cluster identity was known")
+			return
+		}
+		// Never connect without knowing the cluster: the backend would refuse
+		// the agent. Exiting lets the kubelet restart the pod, which tries again;
+		// the pod's restart count shows the trouble.
+		slog.Error("cluster_id: giving up; exiting so the pod restarts and tries again",
+			slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	slog.Info("cluster identity",
 		slog.String("cluster_id", clusterID),
 		slog.String("cluster_name", clusterName),
@@ -665,77 +676,6 @@ func hostname() string {
 		return string(out)
 	}
 	return "unknown-node"
-}
-
-// resolveClusterIdent determines the (cluster_id, cluster_name) pair
-// that every sample this agent emits gets tagged with. The ID is the
-// cornerstone of multi-cluster correctness — two agents running in
-// different clusters must have different IDs, otherwise VM sums their
-// samples together and dashboards lie.
-//
-// Priority for cluster_id:
-//  1. KUBEBOLT_AGENT_CLUSTER_ID env var (operator override, e.g. to
-//     migrate legacy installs that used "local" before this feature
-//     existed).
-//  2. Auto-discover: read the `kube-system` namespace UID from the
-//     apiserver. Every K8s cluster has a unique, immutable UID there,
-//     so no two clusters can ever collide.
-//  3. Fallback to "local" when we can't reach the apiserver (e.g.
-//     dev-mode host run without in-cluster credentials). Emits a
-//     warn-level log so the operator notices.
-//
-// cluster_name is a pure display label, set via
-// KUBEBOLT_AGENT_CLUSTER_NAME, empty when not configured. The UI uses
-// whatever the backend knows from kubeconfig context instead, so this
-// is mostly for operators who query VM directly.
-func resolveClusterIdent(ctx context.Context) (clusterID, clusterName string) {
-	clusterName = os.Getenv("KUBEBOLT_AGENT_CLUSTER_NAME")
-
-	if override := os.Getenv("KUBEBOLT_AGENT_CLUSTER_ID"); override != "" {
-		return override, clusterName
-	}
-
-	cfg, err := rest.InClusterConfig()
-	if err != nil {
-		slog.Warn("cluster_id: no in-cluster config, falling back to 'local'",
-			slog.String("error", err.Error()))
-		return "local", clusterName
-	}
-	client, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		slog.Warn("cluster_id: kube client init failed, falling back to 'local'",
-			slog.String("error", err.Error()))
-		return "local", clusterName
-	}
-	// Retry the UID read for up to ~30s before the "local" fallback. A freshly
-	// booting control plane (kind on a cold start, a managed cluster mid-
-	// provision, or an agent that races the apiserver) may not answer on the
-	// first try — and a single 5s timeout there would permanently mislabel the
-	// cluster as "local", which then mismatches insight routing / ownership.
-	// A ready apiserver answers the first attempt, so this adds no startup delay
-	// in the normal case.
-	deadline := time.Now().Add(30 * time.Second)
-	var lastErr error
-	for {
-		getCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		ns, err := client.CoreV1().Namespaces().Get(getCtx, "kube-system", metav1.GetOptions{})
-		cancel()
-		if err == nil {
-			return string(ns.UID), clusterName
-		}
-		lastErr = err
-		if time.Now().After(deadline) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return "local", clusterName
-		case <-time.After(3 * time.Second):
-		}
-	}
-	slog.Warn("cluster_id: failed to read kube-system UID after retrying ~30s, falling back to 'local'",
-		slog.String("error", lastErr.Error()))
-	return "local", clusterName
 }
 
 // liveAggregatorSizer adapts the package-level flows.ActiveAggregator()

@@ -1,4 +1,6 @@
 import { DollarSign, LineChart } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
 import { useClusterOverview } from '@/hooks/useClusterOverview'
 import { useDashboardRange } from '@/hooks/useDashboardRange'
 import { useAgentInstalled } from '@/hooks/useAgentInstalled'
@@ -24,13 +26,15 @@ import { CostKpis } from './CostKpis'
 import { CostBreakdown } from './CostBreakdown'
 import { CostRightsizing } from './CostRightsizing'
 import { siteDoc } from '@/utils/docs'
+import { MissingAddonView } from './MissingAddonView'
 
 // CostPage is the fourth dashboard sub-tab — the per-cluster FinOps
 // lens on the spend the other tabs generate (design/
 // kubebolt-cost-redesign.html). It's gated on OpenCost shipping cost
-// series into VM (useCostAvailable), same present-or-hidden rule as
-// Reliability's Hubble gate, and carries a Beta pill: available to
-// every plan while in beta; the Team-tier gate lands here later.
+// series into VM (useCostAvailable); without them the tab stays, with a
+// «needs OpenCost» chip, and this page shows CostUnavailablePlaceholder. It
+// carries a Beta pill: available to every plan while in beta; the Team-tier
+// gate lands here later.
 //
 // Everything is client-side over the generic PromQL proxy — no cost-
 // specific API route. The backend scopes each query to the active
@@ -198,38 +202,54 @@ export function CostPage() {
   )
 }
 
-// CostUnavailablePlaceholder — direct-nav fallback. The tab hides
-// when OpenCost isn't detected, so reaching this means a stale link,
-// a URL-typed visit, or OpenCost disappeared mid-session (polling
-// will hide the tab on the next tick). Copy explains what the panels
-// need — mirrors Reliability's Hubble placeholder in shape.
+// CostUnavailablePlaceholder — what the Cost tab shows while this cluster has
+// no OpenCost data. The tab is never hidden (B1 = b): the page draws its own
+// structure, without figures, so a cluster without OpenCost sees what it
+// would get and how to get it.
 function CostUnavailablePlaceholder() {
+  const { hasRole } = useAuth()
   return (
-    <div className="rounded-lg border border-kb-border bg-kb-card p-8 text-center space-y-3">
-      <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-kb-accent-light mb-1">
-        <DollarSign className="w-5 h-5 text-kb-accent" />
-      </div>
-      <h3 className="text-sm font-semibold text-kb-text-primary">
-        Cost visibility needs OpenCost
-      </h3>
-      <div className="text-xs text-kb-text-secondary max-w-lg mx-auto space-y-2">
-        <p>
-          This view is populated by OpenCost's cost allocation metrics shipped through the
-          KubeBolt Agent. Enable cost monitoring on this cluster — a bundled OpenCost
-          sub-chart, an existing OpenCost install the agent scrapes, or the promRead cost
-          flag — and the panels here populate automatically once the first samples flow.
-        </p>
-        <p>
+    <MissingAddonView
+      icon={<DollarSign className="w-4 h-4" />}
+      title="See what this cluster costs"
+      footnote="The agent's setup can install OpenCost · it needs a Prometheus in the cluster"
+      actions={
+        <>
           <a
             href={siteDoc('cost', 'three-ways-to-connect-opencost')}
             target="_blank"
             rel="noreferrer"
-            className="text-kb-accent hover:underline"
+            className="px-3 py-2 text-xs font-medium text-white bg-kb-accent rounded-lg hover:bg-kb-accent/90 transition-colors text-center"
           >
-            Agent docs — enabling OpenCost →
+            How to connect OpenCost
           </a>
-        </p>
-      </div>
-    </div>
+          {hasRole('admin') && (
+            <Link
+              to="/admin/agents?tab=integrations"
+              className="px-3 py-2 text-xs text-kb-text-primary border border-kb-border-active rounded-lg hover:bg-kb-card-hover transition-colors text-center"
+            >
+              Open Integrations
+            </Link>
+          )}
+        </>
+      }
+      emptyMessage="No data until OpenCost reports"
+      kpis={[
+        { label: 'Spend run-rate', unit: '/mo', what: 'What the cluster costs at today\'s pace' },
+        { label: 'Idle', unit: '/mo idle', what: 'Paid for and not requested by any pod' },
+        { label: 'Right-sizing', unit: '/mo freed', what: 'Capacity lower requests would free, at list price' },
+        { label: 'Efficiency', unit: '% of requests', what: 'How much of what is reserved gets used' },
+      ]}
+      panels={[
+        { title: 'Spend run-rate', what: 'What the cluster costs at today\'s pace, over time: when it moved and what moved it.' },
+        { title: 'Allocated vs total cost', what: 'What the nodes cost against what the pods on them are allocated: the gap is idle.' },
+        { title: 'Cost breakdown', what: 'Cost by namespace and by workload, with CPU, memory and storage apart.', wide: true },
+        { title: 'Rightsizing: capacity freed', what: 'The requests right-sizing would lower, at list price. The CPU and memory figures are already on Capacity.', wide: true },
+      ]}
+    >
+      What each namespace and workload costs, how much of what you pay for sits idle, and what right-sizing would
+      free, in money. KubeBolt reads OpenCost, which prices every pod at your cloud&apos;s list prices; the agent can
+      also read an OpenCost you already run. Each panel below fills in once it reports.
+    </MissingAddonView>
   )
 }

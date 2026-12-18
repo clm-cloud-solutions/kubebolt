@@ -230,7 +230,7 @@ export function DrainModal({ node, onClose }: Props) {
   return (
     <Modal
       badge={
-        <span className="flex items-center gap-1 px-1 -mx-1 rounded bg-status-warn text-kb-bg font-semibold">
+        <span className="flex items-center gap-1 px-1 -mx-1 rounded bg-status-warn text-status-warn-ink font-semibold">
           <AlertTriangle className="w-3 h-3" /> drain
         </span>
       }
@@ -352,7 +352,7 @@ export function DrainModal({ node, onClose }: Props) {
               onClick={startDrain}
               disabled={drainDisabledReason !== null}
               title={drainDisabledReason ?? undefined}
-              className="px-3 py-1.5 text-xs rounded bg-status-warn text-kb-bg border border-status-warn font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 text-xs rounded bg-status-warn text-status-warn-ink border border-status-warn font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
             >
               <AlertTriangle className="w-3 h-3" />
               Drain node

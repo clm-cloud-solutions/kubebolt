@@ -1334,7 +1334,17 @@ func main() {
 			}
 			restored := 0
 			skipped := 0
+			skippedUnknown := 0
 			for clusterID, displayName := range seen {
+				// A record of an agent that did not know its cluster
+				// (agent.UnknownClusterID) names no cluster: restoring it
+				// brought back, on every boot, the phantom cluster the live
+				// path no longer registers. The record stays until the prune
+				// horizon removes it.
+				if agent.IsUnknownClusterID(clusterID) {
+					skippedUnknown++
+					continue
+				}
 				// BUG-3 regression guard: never restore an agent-proxy
 				// row for the backend's own cluster — already exposed
 				// via in-cluster context. The live-connect path uses
@@ -1368,10 +1378,11 @@ func main() {
 				}
 				restored++
 			}
-			if restored > 0 || skipped > 0 {
+			if restored > 0 || skipped > 0 || skippedUnknown > 0 {
 				slog.Info("processed persisted agent-proxy records on boot",
 					slog.Int("restored", restored),
 					slog.Int("skipped_self_cluster", skipped),
+					slog.Int("skipped_unknown_cluster", skippedUnknown),
 				)
 			}
 		}
