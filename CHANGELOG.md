@@ -6,6 +6,24 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.1] — 2027-01-01
+
+The Overview counts only pods that exist, and Fleet's agent chip opens its
+update. A drop-in patch over 2.9.0: no migration, no new chart values, and the
+agent stays at 1.4.12.
+
+### Fixed
+
+- **The Overview counts only pods that exist.** "Used" in Resource efficiency
+  added up every pod deleted since the API started: the Metrics Server cache
+  never removed one, and the Overview summed it whole. A cluster with churn
+  read many times its requests and its capacity, and Kobi read the same
+  figures. The cache drops what successful reads have not returned for 2
+  minutes, and the Overview adds up the pods that exist (`podUsageTotals`).
+- **Fleet's agent chip opens its update** instead of entering the cluster, and
+  names the step: «Agent 1.4.10 → 1.4.12». A live cluster's card says since
+  when its agent is connected.
+
 ## [2.9.0] — 2026-12-18
 
 Home's verdict counts open critical insights, an insight links to its object,
