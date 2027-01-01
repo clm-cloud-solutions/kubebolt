@@ -1599,10 +1599,7 @@ func (c *Connector) GetOverview() models.ClusterOverview {
 
 	// Used CPU/Memory from metrics collector
 	if c.collector != nil {
-		for _, m := range c.collector.GetAllPodMetrics() {
-			overview.CPU.Used += m.CPUUsage
-			overview.Memory.Used += m.MemUsage
-		}
+		overview.CPU.Used, overview.Memory.Used = podUsageTotals(pods, c.podLister != nil, c.collector.GetAllPodMetrics())
 	}
 
 	if overview.CPU.Allocatable > 0 {
