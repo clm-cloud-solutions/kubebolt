@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '@/services/api'
 import { useAuth } from '@/contexts/AuthContext'
 import { agentDown, parseClusterDisplayName } from '@/utils/cluster'
-import { AgentUpdateTag } from '@/components/fleet/AgentUpdate'
+import { AgentUpdateModal, AgentUpdateTag } from '@/components/fleet/AgentUpdate'
 import { DataFreshnessIndicator } from '@/components/shared/DataFreshnessIndicator'
 import { ResourceTypeIcon } from '@/utils/resourceIcons'
 import { useFleetRollup, type FleetClusterRollup } from '@/hooks/useFleetRollup'
@@ -189,6 +189,7 @@ function ClusterCard({
   teamName,
   insights,
   onOpen,
+  onShowAgentUpdate,
 }: {
   cluster: ClusterInfo
   rollup?: FleetClusterRollup
@@ -201,6 +202,7 @@ function ClusterCard({
   /** Insights ACTIVOS de este cluster; undefined = sin evaluar. */
   insights?: InsightCounts
   onOpen: () => void
+  onShowAgentUpdate: (c: ClusterInfo) => void
 }) {
   const health = healthOf(cluster)
   const verdict = clusterVerdict(cluster, insights)
@@ -240,7 +242,7 @@ function ClusterCard({
                 .filter(Boolean)
                 .join(' · ')}
             </span>
-            <AgentUpdateTag update={cluster.agentUpdate} />
+            <AgentUpdateTag update={cluster.agentUpdate} onOpen={() => onShowAgentUpdate(cluster)} />
           </div>
         </div>
         {/* SALUD, del mismo store que el Overview (/insights/summary). Un
@@ -321,7 +323,12 @@ function ClusterCard({
         />
         <span className="truncate">
           {cluster.agentConnected
-            ? `Agent live · ${timeAgo(cluster.lastSeen)}`
+            ? // lastSeen is only a disconnected cluster's: on a live one it is
+              // empty («Agent live · —») or the time the agent last LEFT
+              // (finding #83). Live says since when it is connected.
+              cluster.connectedSince
+              ? `Agent live · connected ${timeAgo(cluster.connectedSince)}`
+              : 'Agent live'
             : offline
               ? // An agent-proxy cluster with no live agent is OFFLINE, not
                 // "Reporting" (in-vivo 2026-09-15): it stays registered and
@@ -345,6 +352,7 @@ export function FleetPage() {
   // Mismo criterio que ClustersPage: dar de alta es de admin de org.
   const canManage = hasRole('admin')
   const [view, chooseView] = useStoredView(VIEW_KEY)
+  const [agentUpdateFor, setAgentUpdateFor] = useState<ClusterInfo | null>(null)
 
   const {
     data: allClusters = [],
@@ -493,6 +501,14 @@ export function FleetPage() {
         </p>
       </div>
 
+      {agentUpdateFor?.agentUpdate && (
+        <AgentUpdateModal
+          clusterName={parseClusterDisplayName(agentUpdateFor)}
+          update={agentUpdateFor.agentUpdate}
+          onClose={() => setAgentUpdateFor(null)}
+        />
+      )}
+
       {/* The headline row in the site's card anatomy (FleetKpis → KpiCard),
           the same family as Home and the cluster Overview: the fleet's shape —
           health per cluster, spend over 7 days, pods per cluster, agent
@@ -540,6 +556,7 @@ export function FleetPage() {
                 findings={c.clusterId ? findings?.bySeverityCluster?.[c.clusterId] : undefined}
                 insights={c.clusterId ? insightSummary?.bySeverityCluster?.[c.clusterId] : undefined}
                 onOpen={() => switchMutation.mutate(c.context)}
+                onShowAgentUpdate={setAgentUpdateFor}
               />
             ))}
           </div>
@@ -588,7 +605,7 @@ export function FleetPage() {
                         <div className="text-xs text-kb-text-primary">{parseClusterDisplayName(c)}</div>
                         <div className="flex items-center gap-1.5 text-[10px] font-mono text-kb-text-tertiary">
                           <span>{c.mode || 'full'}</span>
-                          <AgentUpdateTag update={c.agentUpdate} />
+                          <AgentUpdateTag update={c.agentUpdate} onOpen={() => setAgentUpdateFor(c)} />
                         </div>
                       </td>
 
@@ -663,7 +680,9 @@ export function FleetPage() {
                           hechos y la fila tiene que poder decir los dos. */}
                       <td className={TD}>
                         {c.agentConnected ? (
-                          <span className="text-status-ok">live · {timeAgo(c.lastSeen)}</span>
+                          <span className="text-status-ok">
+                            {c.connectedSince ? `live · connected ${timeAgo(c.connectedSince)}` : 'live'}
+                          </span>
                         ) : (
                           <span
                             className={health === 'crit' ? 'text-status-error' : 'text-kb-text-tertiary'}

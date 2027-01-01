@@ -19,6 +19,17 @@ function agentVersionShort(u: AgentUpdate): string {
   return u.version || (u.before ? `<${u.before}` : '')
 }
 
+// The chip names the step, not only where the agent is: «Agent 1.4.10 → 1.4.12».
+export function agentChipLabel(u: AgentUpdate): string {
+  return `Agent ${agentVersionShort(u)} → ${u.latest}`
+}
+
+function chipTitle(u: AgentUpdate): string {
+  return u.level === 'recommended'
+    ? `Update recommended: agent ${agentVersionLabel(u)} has problems ${u.latest} fixes. Click for why and the Helm command.`
+    : `Agent ${u.latest} is available. Click for the Helm command.`
+}
+
 export function agentReleaseNotesUrl(latest: string): string {
   return `https://github.com/clm-cloud-solutions/kubebolt/releases/tag/agent-v${latest}`
 }
@@ -37,7 +48,7 @@ export function AgentUpdateBadge({ update, onOpen }: { update?: AgentUpdate; onO
     <button
       type="button"
       onClick={onOpen}
-      title={recommended ? 'This agent version has problems a newer release fixes' : `Agent ${update.latest} is available`}
+      title={chipTitle(update)}
       className={`flex items-center gap-1 max-w-full min-w-0 px-1.5 py-0.5 rounded text-[9px] font-mono whitespace-nowrap transition-colors ${
         recommended
           ? 'bg-kobi-st-warn-dim text-kobi-st-warn hover:opacity-80'
@@ -46,25 +57,35 @@ export function AgentUpdateBadge({ update, onOpen }: { update?: AgentUpdate; onO
     >
       <ArrowUpCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
       {/* Truncates inside a narrow card instead of running past its edge. */}
-      <span className="truncate">
-        Agent {agentVersionShort(update)} · {recommended ? 'update recommended' : 'update available'}
-      </span>
+      <span className="truncate">{agentChipLabel(update)}</span>
     </button>
   )
 }
 
-// AgentUpdateTag — the same notice where the whole row is already a button
-// (Fleet's cards and table rows): text only, and only when an upgrade fixes
-// something. The reasons and the command are on Clusters and Home.
-export function AgentUpdateTag({ update }: { update?: AgentUpdate }) {
+// AgentUpdateTag — the same notice where the whole card or row is already a
+// button (Fleet): only when an upgrade fixes something. A click opens the same
+// reasons and command as Clusters and never rides along to the card, which
+// enters the cluster (the environment chip beside it does the same).
+export function AgentUpdateTag({ update, onOpen }: { update?: AgentUpdate; onOpen?: () => void }) {
   if (!agentUpdateRecommended(update) || !update) return null
   return (
     <span
-      title={`Agent ${agentVersionLabel(update)} has problems ${update.latest} fixes. Clusters shows why and the Helm command.`}
-      className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-mono bg-kobi-st-warn-dim text-kobi-st-warn"
+      role={onOpen ? 'button' : undefined}
+      title={chipTitle(update)}
+      onClick={
+        onOpen
+          ? (e) => {
+              e.stopPropagation()
+              onOpen()
+            }
+          : undefined
+      }
+      className={`inline-flex items-center gap-1 shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[9px] font-mono bg-kobi-st-warn-dim text-kobi-st-warn ${
+        onOpen ? 'cursor-pointer hover:opacity-80' : ''
+      }`}
     >
       <ArrowUpCircle className="w-2.5 h-2.5" aria-hidden="true" />
-      Agent {agentVersionShort(update)}
+      {agentChipLabel(update)}
     </span>
   )
 }
